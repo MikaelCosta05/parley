@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.1
+
+- Parley.asi reads the game's memory with checked direct reads (VirtualQuery) instead of ReadProcessMemory.
+- Parley.asi carries version information (author, product, version, license, source link) in its file properties.
+
 ## 0.5.0 — first public version
 
 Parley grew out of a private prototype ("Prosa"). Compared with it:

@@ -10,6 +10,7 @@
 //
 // This is how the Ctrl-menu "Talk" item reaches Parley: choosing it sends InteractionPreemptionStep (id 0xA51).
 #pragma once
+#include "safe_memory.h"
 #include <windows.h>
 #include <atomic>
 #include <cstdint>
@@ -31,10 +32,7 @@ inline void* g_queue = nullptr;
 inline uintptr_t* g_slot = nullptr;          // slot 2 of the original vtable (swapped)
 inline const void* g_lastAllocation = nullptr;
 
-inline bool SafeRead(const void* from, void* to, size_t n) {
-    SIZE_T read = 0;
-    return ReadProcessMemory(GetCurrentProcess(), from, to, n, &read) && read == n;
-}
+inline bool SafeRead(const void* from, void* to, size_t n) { return safemem::Copy(from, to, n); }
 
 inline uint64_t Observe(void* q) {
     if (q != g_queue) return g_unlock(q);

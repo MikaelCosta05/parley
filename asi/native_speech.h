@@ -16,6 +16,7 @@
 #include <windows.h>
 #include <cstdint>
 #include <cstring>
+#include "safe_memory.h"
 
 namespace speech {
 
@@ -28,9 +29,8 @@ using Fn4 = uint64_t (*)(void*, uint64_t, uint64_t, uint64_t);
 inline Fn4 g_requestDialogue = nullptr;
 
 inline bool ReadPtr(uintptr_t address, uintptr_t& out) {
-    SIZE_T n = 0;
     out = 0;
-    return ReadProcessMemory(GetCurrentProcess(), (const void*)address, &out, 8, &n) && n == 8;
+    return safemem::Copy((const void*)address, &out, 8);
 }
 
 inline bool InExe(uintptr_t p, uintptr_t base) { return p >= base && p <= base + 0x14000000; }
@@ -82,9 +82,7 @@ inline const uint8_t kEnqueueBytes[12] = {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x
 
 inline bool BytesMatch(uintptr_t address, const uint8_t* expected, size_t n) {
     uint8_t read[16] = {};
-    SIZE_T k = 0;
-    return n <= sizeof(read) && ReadProcessMemory(GetCurrentProcess(), (const void*)address, read, n, &k) && k == n &&
-           memcmp(read, expected, n) == 0;
+    return n <= sizeof(read) && safemem::Copy((const void*)address, read, n) && memcmp(read, expected, n) == 0;
 }
 
 // Sends the actor the AI event with the given hash (aieventtableinfo.key_hash), delayed by `delay` on the game clock

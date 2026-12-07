@@ -4,7 +4,7 @@ Skyrim-style conversations for Crimson Desert NPCs: a dialogue window with branc
 lip movement, gestures, per-save memory and conditions. Parley is a framework: the conversations come from
 **dialogue packs**, plain JSON files anyone can write.
 
-Author: **Mikael0** · Version **0.5.0** · Game build **1.0.0.3850** (2.06.01)
+Author: **Mikael0** · Version **0.5.1** · Game build **1.0.0.3850** (2.06.01)
 
 ## Features
 
@@ -35,7 +35,7 @@ BSX's safe tier).
 
 ## Installation
 
-1. Extract the main archive (`Parley-0.5.0.zip`) into the game folder (the one with `bin64`). It installs:
+1. Extract the main archive (`Parley-0.5.1.zip`) into the game folder (the one with `bin64`). It installs:
    - `bin64\Parley.asi`
    - `bin64\BSX\scripts\parley\` (the engine)
    - `bin64\Parley\` (packs folder with an example pack, docs and the modder tool; `Parley.ini` is created on

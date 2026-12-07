@@ -1,5 +1,5 @@
 -- Parley - NPC Dialogue Framework for Crimson Desert: the dialogue engine (BSX script, safe mode).
--- Author: Mikael0. Version 0.5.0.
+-- Author: Mikael0. Version 0.5.1.
 --
 -- Packs: data/packs/<pack>/dialogue.json, a compact copy that Parley.asi mirrors from bin64\Parley\packs\<pack>\
 -- (the voice files stay there and Parley.asi plays them). Pack format: docs/PACK_FORMAT.md.
@@ -23,7 +23,7 @@
 --
 -- BSX bus events: "parley.choice" {pack, npc, node, option, text, goto} and "parley.end" {pack, npc, reason}.
 
-local VERSION = "0.5.0"
+local VERSION = "0.5.1"
 local OPEN_RANGE = 4           -- m: Parley's own prompt (and its key) works within this range
 local TALK_RANGE = 5           -- m: the "Talk" item keys are armed within this range (the game's quick prompt
                                --    appears a little farther away than OPEN_RANGE)

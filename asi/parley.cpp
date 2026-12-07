@@ -45,7 +45,7 @@
 
 namespace {
 
-const char* const kVersion = "0.5.0";
+const char* const kVersion = "0.5.1";
 const char* const kSupportedGameBuild = "1.0.0.3850";   // native features are tied to this CrimsonDesert.exe
 const wchar_t* const kWindowClass = L"ParleyDialogueWindow";
 const DWORD kLogLimit = 1024 * 1024;
