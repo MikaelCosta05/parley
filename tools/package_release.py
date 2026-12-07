@@ -13,7 +13,8 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "0.5.0"
+VERSION = "0.5.1"
+BASE_VERSION = "0.5.0"   # the Parley - Base archives only change when tools/build_base.py does
 OUT = ROOT / "dist" / "release"
 BASE = ROOT / "dist" / "Parley - Base"
 EXAMPLE_MOD = ROOT / "dist" / "Parley - Monk"
@@ -32,7 +33,7 @@ def main():
         if not need.exists():
             raise SystemExit(f"missing: {need}")
     OUT.mkdir(parents=True, exist_ok=True)
-    for old in OUT.glob("*.zip"):
+    for old in OUT.glob(f"Parley-{VERSION}.zip"):
         old.unlink()
 
     main_zip = OUT / f"Parley-{VERSION}.zip"
@@ -52,7 +53,7 @@ def main():
     print(f"{main_zip.name}: {main_zip.stat().st_size / 1048576:.1f} MiB")
 
     for variant in sorted(p for p in BASE.iterdir() if p.is_dir() and p.name.endswith(" voice")):
-        name = OUT / f"Parley-{VERSION}-Base-{variant.name.replace(' (', '-').replace(')', '').replace(' ', '-')}.zip"
+        name = OUT / f"Parley-{BASE_VERSION}-Base-{variant.name.replace(' (', '-').replace(')', '').replace(' ', '-')}.zip"
         with zipfile.ZipFile(name, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
             add(z, BASE / "modinfo.json", "mods/Parley - Base/modinfo.json")
             add(z, variant, f"mods/Parley - Base/{variant.name}")
