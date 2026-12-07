@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.5.2
+
+- Parley.asi no longer uses system-wide keyboard and mouse hooks. It reads keys and mouse inside the game's own
+  window (a window subclass, through the game's Raw Input), so nothing outside the game is ever seen or touched.
+- Mouse movement from remote-desktop tools and other injected input now moves Parley's cursor.
+- The release of the click or key that answers the last line no longer reaches the game. A key or mouse button held
+  when a conversation opens is still released in the game.
+- Alt+F4 works while a conversation is open.
+- Fixed: a conversation could get stuck open with nothing on screen (and the Talk item answering "a conversation is
+  already open") when the engine's write of the next screen failed because another program was reading the file at
+  that moment. The engine now writes it again, and Parley.asi retries its own writes (the choice and the Talk key).
+- Release builds are made with Microsoft Visual C++ (`asi\build_msvc.bat`): static runtime, Control Flow Guard.
+  `asi/build.sh` (GCC) still works.
+- The main archive carries no scripts. MODDING.md shows how to make a pack's data mod by copying the example's (or
+  with a PowerShell function you paste).
+
 ## 0.5.1
 
 - Parley.asi reads the game's memory with checked direct reads (VirtualQuery) instead of ReadProcessMemory.

@@ -1,19 +1,20 @@
 """Builds the release archives of Parley into dist/release/.
 
 Usage: python -I tools/package_release.py
-Needs: asi/build/Parley.asi (bash asi/build.sh), dist/Parley - Base (tools/build_base.py --out "dist/Parley - Base")
+Needs: asi/build/Parley.asi (asi\build_msvc.bat: the release build is Microsoft Visual C++), dist/Parley - Base (tools/build_base.py --out "dist/Parley - Base")
        and dist/Parley - Monk (tools/make_pack_mod.ps1 on packs/example_monk).
 
 Archives (paths inside them follow the game folder, so players extract them straight into it):
 - Parley-<version>.zip: Parley.asi, the BSX engine, the packs folder with the example pack, "Parley - Base" with
-  its "Talk only" variant, the example's data mod, and the docs, license and modder tool in bin64/Parley/.
+  its "Talk only" variant, the example's data mod, and the docs and license in bin64/Parley/. No scripts: the
+  pack tool (tools/make_pack_mod.ps1) stays in the source repository.
 - Parley-<version>-Base-<Language>-voice.zip: one "Parley - Base" variant (lip movement for that voice language).
 """
 import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "0.5.1"
+VERSION = "0.5.2"
 BASE_VERSION = "0.5.0"   # the Parley - Base archives only change when tools/build_base.py does
 OUT = ROOT / "dist" / "release"
 BASE = ROOT / "dist" / "Parley - Base"
@@ -28,10 +29,23 @@ def add(z: zipfile.ZipFile, src: Path, arc: str):
         z.write(src, arc)
 
 
+def check_asi(path: Path):
+    """The released ASI must be the Visual C++ build of this version, without system-wide hooks."""
+    data = path.read_bytes()
+    pe = int.from_bytes(data[0x3C:0x40], "little")
+    if data[:2] != b"MZ" or b"Rich" not in data[0x80:pe]:
+        raise SystemExit(f"{path} is not a Visual C++ build: run asi\\build_msvc.bat")
+    if VERSION.encode("utf-16-le") not in data:
+        raise SystemExit(f"{path} does not carry version {VERSION}: rebuild it")
+    if b"SetWindowsHookEx" in data:
+        raise SystemExit(f"{path} imports SetWindowsHookEx")
+
+
 def main():
     for need in (ROOT / "asi/build/Parley.asi", BASE / "Talk only", EXAMPLE_MOD):
         if not need.exists():
             raise SystemExit(f"missing: {need}")
+    check_asi(ROOT / "asi/build/Parley.asi")
     OUT.mkdir(parents=True, exist_ok=True)
     for old in OUT.glob(f"Parley-{VERSION}.zip"):
         old.unlink()
@@ -46,7 +60,6 @@ def main():
             add(z, ROOT / doc, f"bin64/Parley/{doc}")
         for doc in ("MODDING.md", "PACK_FORMAT.md", "PROTOCOL.md"):
             add(z, ROOT / "docs" / doc, f"bin64/Parley/docs/{doc}")
-        add(z, ROOT / "tools/make_pack_mod.ps1", "bin64/Parley/tools/make_pack_mod.ps1")
         add(z, BASE / "modinfo.json", "mods/Parley - Base/modinfo.json")
         add(z, BASE / "Talk only", "mods/Parley - Base/Talk only")
         add(z, EXAMPLE_MOD, f"mods/{EXAMPLE_MOD.name}")

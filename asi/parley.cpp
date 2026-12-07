@@ -30,6 +30,7 @@
 #include <dwrite.h>
 #include <algorithm>
 #include <atomic>
+#include <climits>
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
@@ -45,13 +46,12 @@
 
 namespace {
 
-const char* const kVersion = "0.5.1";
+const char* const kVersion = "0.5.2";
 const char* const kSupportedGameBuild = "1.0.0.3850";   // native features are tied to this CrimsonDesert.exe
 const wchar_t* const kWindowClass = L"ParleyDialogueWindow";
 const DWORD kLogLimit = 1024 * 1024;
 
 const UINT WM_PARLEY_KEY = WM_APP + 1;          // dialogue control key; wParam = virtual key
-const UINT WM_PARLEY_SET_HOOKS = WM_APP + 10;   // to the hook thread; wParam bit 0 = keyboard, bit 1 = mouse
 const UINT WM_PARLEY_TALK = WM_APP + 12;        // a talk key was swallowed; wParam = virtual key
 const UINT WM_PARLEY_CURSOR = WM_APP + 13;      // mouse moved; lParam = dx, dy
 const UINT WM_PARLEY_CLICK = WM_APP + 14;       // left click
@@ -80,7 +80,7 @@ struct Screen {
     std::wstring promptName;
 };
 
-struct Config {   // Parley.ini; read once at start, before the hook thread exists
+struct Config {   // Parley.ini; read once at start, before the game window is subclassed
     unsigned keyCtrlMenu = 'G', keyQuick = 'T', keyPrompt = 'F';   // 0 = off
     std::wstring promptKeyName = L"F";
     float voiceVolume = 1.0f;
@@ -95,14 +95,10 @@ Config g_cfg;
 bool g_native = false;      // game build matches: features that depend on game addresses are allowed
 
 HWND g_game = nullptr, g_window = nullptr;
-HHOOK g_keyboardHook = nullptr;   // owned by the hook thread
-HHOOK g_mouseHook = nullptr;
-DWORD g_hookThreadId = 0;
 std::atomic<HWND> g_windowAtomic{nullptr};
 std::atomic<HWND> g_gameAtomic{nullptr};
-std::atomic<long> g_maxKeyDelay{0};      // longest wait of a key in the keyboard hook (ms), for the log
-std::atomic<bool> g_promptMode{false};   // Parley's prompt is on screen: the hook holds PromptTalk
-std::atomic<bool> g_talkArmed{false};    // screen.txt talk_armed=1: the hook holds CtrlMenuTalk / QuickTalk
+std::atomic<bool> g_promptMode{false};   // Parley's prompt is on screen: PromptTalk is Parley's
+std::atomic<bool> g_talkArmed{false};    // screen.txt talk_armed=1: CtrlMenuTalk / QuickTalk are Parley's
 std::atomic<bool> g_visible{false};      // dialogue on screen (keyboard and mouse captured)
 
 Screen g_screen;
@@ -115,8 +111,8 @@ DWORD g_conversationOpenedAt = 0;
 constexpr DWORD kConfirmGuardMs = 400;
 bool ConfirmGuarded() { return GetTickCount() - g_conversationOpenedAt < kConfirmGuardMs; }
 int g_mode = 0;                // 0 nothing, 1 dialogue, 2 prompt only
-int g_testMode = 0;            // PARLEY_TEST=1: draw without the game in front, no hooks, save screen.bmp
-                               // PARLEY_TEST=2: the same with the real hooks (latency tests)
+int g_testMode = 0;            // PARLEY_TEST=1: draw without the game in front, no input filter, save screen.bmp
+                               // PARLEY_TEST=2: the same with the input filter on the host window
 long long g_shotTaken = -1;
 
 ID2D1Factory* g_d2d = nullptr;
@@ -173,14 +169,22 @@ std::string ReadWholeFile(const std::wstring& path) {
     return s;
 }
 
-// Writes <path>.tmp and renames it over <path>, so the reader never sees half a file.
+// Writes <path>.tmp and renames it over <path>, so the reader never sees half a file. The rename fails while the
+// engine is reading the old file, so it is tried again for up to ~100 ms.
 bool WriteWholeFile(const std::wstring& path, const std::string& s) {
     const std::wstring tmp = path + L".tmp";
     FILE* f = _wfopen(tmp.c_str(), L"wb");
     if (!f) return false;
     const bool ok = fwrite(s.data(), 1, s.size(), f) == s.size();
     fclose(f);
-    return ok && MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING);
+    for (int i = 0; ok && i < 20; i++) {
+        if (MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING)) return true;
+        Sleep(5);
+    }
+    const DWORD error = GetLastError();
+    DeleteFileW(tmp.c_str());
+    SetLastError(error);
+    return false;
 }
 
 // ---- configuration (Parley.ini) -----------------------------------------------------------------------------------
@@ -324,13 +328,13 @@ bool ReadScreen() {
 
 void Answer(int option) {
     if (!g_screen.open || g_answeredId == g_screen.id) return;
+    char text[64];
+    snprintf(text, sizeof text, "id=%lld\noption=%d\n", g_screen.id, option);
+    if (!WriteWholeFile(g_dataDir + L"choice.txt", text)) {   // the dialogue stays up: the option can be picked again
+        Log(L"choice: screen %lld option %d not written (error %lu)", g_screen.id, option, GetLastError());
+        return;
+    }
     g_answeredId = g_screen.id;
-    const std::wstring tmp = g_dataDir + L"choice.tmp", path = g_dataDir + L"choice.txt";
-    FILE* f = _wfopen(tmp.c_str(), L"wb");
-    if (!f) return;
-    fprintf(f, "id=%lld\noption=%d\n", g_screen.id, option);
-    fclose(f);
-    MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING);
     Log(L"choice: screen %lld option %d", g_screen.id, option);
 }
 
@@ -395,31 +399,260 @@ void UpdateGameWindow() {
     Log(L"game window: %p (%ls)", g_game, cls);
 }
 
-// The game re-centres the cursor every frame; those messages do not pass through the low-level mouse hook and would
-// be read as mouse look. While the dialogue is open the game window gets no mouse messages (mouse WM_INPUT included).
+// ---- input ------------------------------------------------------------------------------------------------------
+// Parley reads and filters input INSIDE the game's own window procedure (a subclass of the game window): no
+// system-wide hook, nothing outside the game is ever touched. Crimson Desert reads the keyboard and the mouse through
+// Raw Input (WM_INPUT; it imports GetRawInputData, no GameInput, no DirectInput) and also gets the legacy messages
+// (WM_KEYDOWN, WM_CHAR, WM_MOUSEMOVE...). A message Parley takes never reaches the game's procedure (WM_INPUT still goes
+// to DefWindowProc, which frees it):
+// - the talk keys (CtrlMenuTalk with Ctrl, QuickTalk without) while a pack NPC with the "Talk" item is in range, and
+//   PromptTalk while Parley's prompt is on screen: the native action never starts, the engine is asked to talk;
+// - while the dialogue is on screen, every key except the Windows and Steam ones (Alt, Tab, Shift, Win, Print Screen,
+//   F12, Alt+F4), and the whole mouse, which drives Parley's own cursor.
+// A key event arrives twice (raw and legacy): presses are tracked per source and the action of a press is posted once,
+// by whichever source sees it first. A RELEASE goes where its press went: a key or button the game saw going down (W
+// while walking, the Ctrl of the focus menu) always reaches the game going up, so nothing ever sticks; the release of
+// the click that answered the last line is Parley's, although the dialogue is already gone.
+// All of this runs on the game's window thread; the worker thread only reads the atomics.
+enum { kRaw = 0, kLegacy = 1 };
+bool g_swallowed[2][256] = {};   // per source: press taken by Parley, so its release is taken too
+bool g_passed[2][256] = {};      // per source: press handed to the game (its auto-repeats are the game's)
+bool g_posted[256] = {};         // the action of the current press was posted
+bool g_charScan[256] = {};       // legacy presses taken, by scan code: their WM_CHAR is taken too
+bool g_rawMouse = false;         // the game gets mouse WM_INPUT: Parley's mouse comes from it
+bool g_legacyMouseKnown = false;
+POINTS g_legacyMouse{};          // last WM_MOUSEMOVE (only without raw mouse input)
+LONG g_absX = LONG_MIN, g_absY = LONG_MIN;   // last absolute raw position (remote desktop, pen tablets)
+// Mouse buttons, as RI_MOUSE_BUTTON_n_DOWN flags (each UP flag is its DOWN flag << 1), per source: presses Parley took
+// and presses the game got.
+const USHORT kButtonDowns = 0x0155;
+USHORT g_buttonsTaken[2] = {}, g_buttonsPassed[2] = {};
+const wchar_t* const kOldProcProp = L"ParleyOldWndProc";
+
+void ResetKeys() {   // the game window lost the focus: releases will go elsewhere
+    memset(g_swallowed, 0, sizeof g_swallowed);
+    memset(g_passed, 0, sizeof g_passed);
+    memset(g_posted, 0, sizeof g_posted);
+    memset(g_charScan, 0, sizeof g_charScan);
+    memset(g_buttonsTaken, 0, sizeof g_buttonsTaken);
+    memset(g_buttonsPassed, 0, sizeof g_buttonsPassed);
+}
+
+// True when the key event is Parley's.
+bool FilterKey(int src, unsigned vk, bool down) {
+    vk &= 0xFF;
+    if (!vk || vk == 0xFF) return false;   // 0xFF: half of an escaped sequence, not a key
+    if (!down) {
+        g_posted[vk] = false;
+        g_passed[src][vk] = false;
+        const bool mine = g_swallowed[src][vk];
+        g_swallowed[src][vk] = false;
+        return mine;
+    }
+    if (g_swallowed[src][vk]) return true;                 // auto-repeat of a press Parley took
+    if (g_passed[src][vk]) return g_visible.load();        // auto-repeat of a press the game has: held silently
+    UINT action = 0;
+    bool take = false;
+    if (GameReallyInFront()) {
+        const bool ctrl = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
+        if (!g_visible.load()) {
+            // The data mod's "Talk" item (a clone of the native greeting) in the Ctrl menu / quick prompt, and
+            // Parley's own prompt (F kicks in the game).
+            if ((g_talkArmed.load() && ((ctrl && vk == g_cfg.keyCtrlMenu) || (!ctrl && vk == g_cfg.keyQuick))) ||
+                (g_promptMode.load() && vk == g_cfg.keyPrompt)) {
+                take = true;
+                action = WM_PARLEY_TALK;
+            }
+        } else {
+            switch (vk) {
+                case VK_UP: case VK_DOWN: case 'W': case 'S':
+                case VK_RETURN: case 'E': case 'F': case VK_SPACE: case VK_ESCAPE:
+                    take = true;
+                    action = WM_PARLEY_KEY;
+                    break;
+                case VK_MENU: case VK_TAB: case VK_LWIN: case VK_RWIN: case VK_SHIFT: case VK_SNAPSHOT: case VK_F12:
+                    break;
+                case VK_F4:
+                    take = (GetAsyncKeyState(VK_MENU) & 0x8000) == 0;   // Alt+F4 still closes the game
+                    break;
+                default:
+                    take = true;   // the dialogue is modal: no other key moves the camera or the character
+            }
+        }
+    }
+    if (!take) {
+        g_passed[src][vk] = true;
+        return false;
+    }
+    g_swallowed[src][vk] = true;
+    if (action && !g_posted[vk]) {
+        g_posted[vk] = true;
+        PostMessageW(g_windowAtomic.load(), action, vk, 0);
+    }
+    return true;
+}
+
+// Mouse while the dialogue is open: movement drives Parley's cursor (WM_PARLEY_CURSOR with dx, dy), left click
+// confirms the option under it (or the selected one), the wheel chooses and right click leaves (like Esc).
+void PostCursor(long dx, long dy) {
+    if (!dx && !dy) return;
+    dx = std::max(-30000L, std::min(30000L, dx));
+    dy = std::max(-30000L, std::min(30000L, dy));
+    PostMessageW(g_windowAtomic.load(), WM_PARLEY_CURSOR, 0, MAKELPARAM((short)dx, (short)dy));
+}
+
+void PostButtons(bool left, bool right, int wheel) {
+    const HWND win = g_windowAtomic.load();
+    if (left) PostMessageW(win, WM_PARLEY_CLICK, 0, 0);
+    if (right) PostMessageW(win, WM_PARLEY_KEY, VK_ESCAPE, 0);
+    if (wheel) PostMessageW(win, WM_PARLEY_KEY, wheel > 0 ? VK_UP : VK_DOWN, 0);
+}
+
+// True when the raw event is Parley's.
+bool FilterRawInput(WPARAM wp, LPARAM lp) {
+    if (GET_RAWINPUT_CODE_WPARAM(wp) != RIM_INPUT) return false;   // background input (RIDEV_INPUTSINK) is the game's
+    const HRAWINPUT handle = reinterpret_cast<HRAWINPUT>(lp);
+    RAWINPUTHEADER header;
+    UINT size = sizeof header;
+    if (GetRawInputData(handle, RID_HEADER, &header, &size, sizeof(RAWINPUTHEADER)) != sizeof header) return false;
+    if (header.dwType != RIM_TYPEKEYBOARD && header.dwType != RIM_TYPEMOUSE) return false;   // controllers: the game's
+    RAWINPUT in;
+    size = sizeof in;
+    if (GetRawInputData(handle, RID_INPUT, &in, &size, sizeof(RAWINPUTHEADER)) == (UINT)-1) return false;
+    if (in.header.dwType == RIM_TYPEKEYBOARD)
+        return FilterKey(kRaw, in.data.keyboard.VKey, !(in.data.keyboard.Flags & RI_KEY_BREAK));
+    g_rawMouse = true;
+    const RAWMOUSE& m = in.data.mouse;
+    long dx = m.lLastX, dy = m.lLastY;
+    if (m.usFlags & MOUSE_MOVE_ABSOLUTE) {   // 0..65535 over the screen or the whole desktop
+        const bool virt = (m.usFlags & MOUSE_VIRTUAL_DESKTOP) != 0;
+        const LONG x = (virt ? GetSystemMetrics(SM_XVIRTUALSCREEN) : 0) +
+                       MulDiv(m.lLastX, GetSystemMetrics(virt ? SM_CXVIRTUALSCREEN : SM_CXSCREEN), 65535);
+        const LONG y = (virt ? GetSystemMetrics(SM_YVIRTUALSCREEN) : 0) +
+                       MulDiv(m.lLastY, GetSystemMetrics(virt ? SM_CYVIRTUALSCREEN : SM_CYSCREEN), 65535);
+        dx = g_absX == LONG_MIN ? 0 : x - g_absX;
+        dy = g_absY == LONG_MIN ? 0 : y - g_absY;
+        g_absX = x;
+        g_absY = y;
+    }
+    const USHORT b = m.usButtonFlags, downs = b & kButtonDowns, ups = (b >> 1) & kButtonDowns;
+    const USHORT takenUps = ups & g_buttonsTaken[kRaw], passedUps = ups & g_buttonsPassed[kRaw];
+    g_buttonsTaken[kRaw] &= ~ups;
+    g_buttonsPassed[kRaw] &= ~ups;
+    // Closed, or a button the game holds goes up: the game's, except a lone release of a press Parley took.
+    if (!g_visible.load() || passedUps) {
+        if (!g_visible.load() && takenUps && !passedUps && !downs && !dx && !dy && !(b & ~(takenUps << 1))) return true;
+        g_buttonsPassed[kRaw] |= downs;
+        return false;
+    }
+    g_buttonsTaken[kRaw] |= downs;
+    PostCursor(dx, dy);
+    PostButtons((b & RI_MOUSE_LEFT_BUTTON_DOWN) != 0, (b & RI_MOUSE_RIGHT_BUTTON_DOWN) != 0,
+                (b & RI_MOUSE_WHEEL) ? (short)m.usButtonData : 0);
+    return true;
+}
+
+// The button of a legacy mouse message, as a RI_MOUSE_BUTTON_n_DOWN flag (0 = no button).
+USHORT LegacyButton(UINT m, WPARAM wp, bool& down) {
+    down = m == WM_LBUTTONDOWN || m == WM_LBUTTONDBLCLK || m == WM_RBUTTONDOWN || m == WM_RBUTTONDBLCLK ||
+           m == WM_MBUTTONDOWN || m == WM_MBUTTONDBLCLK || m == WM_XBUTTONDOWN || m == WM_XBUTTONDBLCLK;
+    switch (m) {
+        case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK: case WM_LBUTTONUP: return RI_MOUSE_BUTTON_1_DOWN;
+        case WM_RBUTTONDOWN: case WM_RBUTTONDBLCLK: case WM_RBUTTONUP: return RI_MOUSE_BUTTON_2_DOWN;
+        case WM_MBUTTONDOWN: case WM_MBUTTONDBLCLK: case WM_MBUTTONUP: return RI_MOUSE_BUTTON_3_DOWN;
+        case WM_XBUTTONDOWN: case WM_XBUTTONDBLCLK: case WM_XBUTTONUP:
+            return GET_XBUTTON_WPARAM(wp) == XBUTTON1 ? RI_MOUSE_BUTTON_4_DOWN : RI_MOUSE_BUTTON_5_DOWN;
+    }
+    return 0;
+}
+
+// Only when the window gets no raw mouse input (the out-of-game test host without raw input): legacy messages.
+void LegacyMouse(UINT m, WPARAM wp, LPARAM lp) {
+    if (m == WM_MOUSEMOVE) {
+        const POINTS p = MAKEPOINTS(lp);
+        if (g_legacyMouseKnown) PostCursor(p.x - g_legacyMouse.x, p.y - g_legacyMouse.y);
+        g_legacyMouse = p;
+        g_legacyMouseKnown = true;
+    } else if (m == WM_LBUTTONDOWN || m == WM_RBUTTONDOWN || m == WM_MOUSEWHEEL) {
+        PostButtons(m == WM_LBUTTONDOWN, m == WM_RBUTTONDOWN, m == WM_MOUSEWHEEL ? GET_WHEEL_DELTA_WPARAM(wp) : 0);
+    }
+}
+
 LRESULT CALLBACK GameWindowSubclass(HWND h, UINT m, WPARAM wp, LPARAM lp) {
-    const WNDPROC old = reinterpret_cast<WNDPROC>(GetPropW(h, L"ParleyOldWndProc"));
-    if (g_visible.load()) {
-        if (m == WM_INPUT) {
-            RAWINPUTHEADER header;
-            UINT size = sizeof header;
-            if (GetRawInputData(reinterpret_cast<HRAWINPUT>(lp), RID_HEADER, &header, &size, sizeof header) == sizeof header &&
-                header.dwType == RIM_TYPEMOUSE)
-                return DefWindowProcW(h, m, wp, lp);
-        } else if ((m >= WM_MOUSEFIRST && m <= WM_MOUSELAST) || m == WM_NCMOUSEMOVE) {
-            return 0;
+    const WNDPROC old = reinterpret_cast<WNDPROC>(GetPropW(h, kOldProcProp));
+    if (!g_windowAtomic.load()) return old ? CallWindowProcW(old, h, m, wp, lp) : DefWindowProcW(h, m, wp, lp);
+    switch (m) {
+        case WM_INPUT:
+            if (FilterRawInput(wp, lp)) return DefWindowProcW(h, m, wp, lp);
+            break;
+        case WM_KEYDOWN: case WM_SYSKEYDOWN: case WM_KEYUP: case WM_SYSKEYUP: {
+            const bool down = m == WM_KEYDOWN || m == WM_SYSKEYDOWN;
+            const unsigned scan = (unsigned)(lp >> 16) & 0xFF;
+            const bool mine = FilterKey(kLegacy, (unsigned)wp, down);
+            g_charScan[scan] = mine && down;
+            if (mine) return 0;
+            break;
+        }
+        case WM_CHAR: case WM_SYSCHAR: case WM_DEADCHAR: case WM_SYSDEADCHAR:
+            if (g_visible.load() || g_charScan[(lp >> 16) & 0xFF]) return 0;
+            break;
+        case WM_KILLFOCUS:
+            ResetKeys();
+            break;
+        case WM_ACTIVATEAPP:
+            if (!wp) ResetKeys();
+            break;
+        default: {
+            // The game also re-centres the cursor every frame (SetCursorPos: WM_MOUSEMOVE, no raw input); while the
+            // dialogue is open none of it reaches the game.
+            if (!((m >= WM_MOUSEFIRST && m <= WM_MOUSELAST) || m == WM_NCMOUSEMOVE)) break;
+            bool down = false;
+            const USHORT button = LegacyButton(m, wp, down);
+            if (button && !down) {   // a release goes where its press went
+                const bool taken = (g_buttonsTaken[kLegacy] & button) != 0, passed = (g_buttonsPassed[kLegacy] & button) != 0;
+                g_buttonsTaken[kLegacy] &= ~button;
+                g_buttonsPassed[kLegacy] &= ~button;
+                if (taken) return 0;
+                if (passed) break;
+            }
+            if (g_visible.load()) {
+                if (down) g_buttonsTaken[kLegacy] |= button;
+                if (!g_rawMouse) LegacyMouse(m, wp, lp);
+                return 0;
+            }
+            if (down) g_buttonsPassed[kLegacy] |= button;
         }
     }
     return old ? CallWindowProcW(old, h, m, wp, lp) : DefWindowProcW(h, m, wp, lp);
 }
 
-void SubclassGameWindow(HWND h) {
-    if (!h || GetPropW(h, L"ParleyOldWndProc")) return;
+void SubclassWindow(HWND h, const wchar_t* what) {
+    if (!h || GetPropW(h, kOldProcProp)) return;
     const LONG_PTR old = GetWindowLongPtrW(h, GWLP_WNDPROC);
     if (!old) return;
-    SetPropW(h, L"ParleyOldWndProc", reinterpret_cast<HANDLE>(old));
+    SetPropW(h, kOldProcProp, reinterpret_cast<HANDLE>(old));
     SetWindowLongPtrW(h, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(GameWindowSubclass));
-    Log(L"game window %p subclassed: mouse blocked while the dialogue is open", h);
+    Log(L"%ls %p subclassed: Parley reads its keys and mouse there", what, h);
+}
+
+// The game's raw input normally follows the focus (target window none), i.e. the game window. If it names another
+// window of this process as the target, that window gets the same filter. Logged once per change.
+UINT g_rawDeviceCount = 0;
+
+void CheckRawInputTargets() {
+    UINT n = 0;
+    if (GetRegisteredRawInputDevices(nullptr, &n, sizeof(RAWINPUTDEVICE)) == (UINT)-1 || n == g_rawDeviceCount) return;
+    std::vector<RAWINPUTDEVICE> devices(n);
+    if (!n || GetRegisteredRawInputDevices(devices.data(), &n, sizeof(RAWINPUTDEVICE)) == (UINT)-1) return;
+    g_rawDeviceCount = n;
+    for (UINT i = 0; i < n; i++) {
+        const RAWINPUTDEVICE& d = devices[i];
+        Log(L"raw input: usage %u/%u flags 0x%lx target %p", d.usUsagePage, d.usUsage, d.dwFlags, d.hwndTarget);
+        DWORD pid = 0;
+        if (d.hwndTarget && d.hwndTarget != g_game && GetWindowThreadProcessId(d.hwndTarget, &pid) &&
+            pid == GetCurrentProcessId())
+            SubclassWindow(d.hwndTarget, L"raw input window");
+    }
 }
 
 // ---- drawing ----------------------------------------------------------------------------------------------------
@@ -781,123 +1014,6 @@ void CreateTextFormats(float scale) {
     g_fmtSubtitle->SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
 }
 
-// ---- input ------------------------------------------------------------------------------------------------------
-// A low-level keyboard hook makes EVERY key on the PC wait for it. Therefore:
-// - it exists only while needed (dialogue or prompt on screen, or talk keys armed, with the game in front);
-// - it lives on its own thread that only waits for messages (GetMessage) and never sleeps;
-// - it does the minimum: decide, post the key to the dialogue window, return.
-// g_swallowed: keys whose PRESS the hook swallowed. A RELEASE is swallowed only if its press was, so a key already
-// held when the hook turned on (e.g. the Ctrl of the game's focus menu) can always be released and Windows never
-// ends up with a stuck key. Reset when the keyboard hook turns on (on the hook thread: no race).
-bool g_swallowed[256] = {false};
-
-LRESULT CALLBACK KeyboardProc(int code, WPARAM wp, LPARAM lp) {
-    if (code == HC_ACTION) {
-        const auto* k = reinterpret_cast<KBDLLHOOKSTRUCT*>(lp);
-        const long waited = (long)(GetTickCount() - k->time);
-        if (waited > g_maxKeyDelay.load()) g_maxKeyDelay = waited;
-        const unsigned vk = k->vkCode & 0xFF;
-        const bool down = wp == WM_KEYDOWN || wp == WM_SYSKEYDOWN;
-        if (!down) {   // release: swallowed only if its press was
-            if (g_swallowed[vk]) { g_swallowed[vk] = false; return 1; }
-            return CallNextHookEx(nullptr, code, wp, lp);
-        }
-        const bool ctrl = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
-        // The data mod's "Talk" item (a clone of the native greeting) in the Ctrl menu / quick prompt: its key is
-        // swallowed, so the native action never starts, and the engine is asked to open the conversation.
-        // Injected keys count too: controller mappers (Steam Input, reWASD) and remote-desktop tools send keys that way.
-        if (!g_visible && vk && g_talkArmed.load() &&
-            ((ctrl && vk == g_cfg.keyCtrlMenu) || (!ctrl && vk == g_cfg.keyQuick)) && GameReallyInFront()) {
-            if (!g_swallowed[vk]) PostMessageW(g_windowAtomic.load(), WM_PARLEY_TALK, vk, 0);   // not on auto-repeat
-            g_swallowed[vk] = true;
-            return 1;
-        }
-        // Parley's own prompt: its key never reaches the game while the prompt is shown (F kicks in the game).
-        if (!g_visible && g_promptMode.load() && vk && vk == g_cfg.keyPrompt && GameReallyInFront()) {
-            if (!g_swallowed[vk]) PostMessageW(g_windowAtomic.load(), WM_PARLEY_TALK, vk, 0);
-            g_swallowed[vk] = true;
-            return 1;
-        }
-        if (g_visible && GameReallyInFront()) {
-            switch (vk) {
-                case VK_UP: case VK_DOWN: case 'W': case 'S':
-                case VK_RETURN: case 'E': case 'F': case VK_SPACE: case VK_ESCAPE:
-                    if (!g_swallowed[vk]) PostMessageW(g_windowAtomic.load(), WM_PARLEY_KEY, vk, 0);
-                    g_swallowed[vk] = true;
-                    return 1;
-                // Windows and Steam keys keep working (Alt+Tab, Shift+Tab, Win, Print Screen, F12).
-                case VK_MENU: case VK_LMENU: case VK_RMENU: case VK_TAB: case VK_LWIN: case VK_RWIN:
-                case VK_SHIFT: case VK_LSHIFT: case VK_RSHIFT: case VK_SNAPSHOT: case VK_F12:
-                    break;
-                default:
-                    g_swallowed[vk] = true;
-                    return 1;   // the dialogue is modal: no other key moves the camera or the character
-            }
-        }
-    }
-    return CallNextHookEx(nullptr, code, wp, lp);
-}
-
-// Mouse while the dialogue is open: nothing reaches the game. Movement drives Parley's cursor (WM_PARLEY_CURSOR with
-// dx, dy); hovering an option selects it, left click confirms the option under the cursor (or the selected one), the
-// wheel chooses and right click leaves (like Esc).
-LRESULT CALLBACK MouseProc(int code, WPARAM wp, LPARAM lp) {
-    if (code == HC_ACTION && g_visible && GameReallyInFront()) {
-        const auto* m = reinterpret_cast<MSLLHOOKSTRUCT*>(lp);
-        const HWND win = g_windowAtomic.load();
-        switch (wp) {
-            case WM_MOUSEMOVE: {
-                if (m->flags & LLMHF_INJECTED) break;
-                POINT now;
-                GetCursorPos(&now);
-                const int dx = m->pt.x - now.x, dy = m->pt.y - now.y;
-                if (dx || dy) PostMessageW(win, WM_PARLEY_CURSOR, 0, MAKELPARAM((short)dx, (short)dy));
-                break;
-            }
-            case WM_MOUSEWHEEL:
-                PostMessageW(win, WM_PARLEY_KEY, (short)HIWORD(m->mouseData) > 0 ? VK_UP : VK_DOWN, 0);
-                break;
-            case WM_LBUTTONDOWN: PostMessageW(win, WM_PARLEY_CLICK, 0, 0); break;
-            case WM_RBUTTONDOWN: PostMessageW(win, WM_PARLEY_KEY, VK_ESCAPE, 0); break;
-        }
-        return 1;   // movement, clicks and wheel never reach the game while the dialogue is open
-    }
-    return CallNextHookEx(nullptr, code, wp, lp);
-}
-
-DWORD WINAPI HookThread(LPVOID) {
-    MSG msg;
-    PeekMessageW(&msg, nullptr, WM_USER, WM_USER, PM_NOREMOVE);   // create this thread's message queue
-    while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
-        // Each hook turns on and off by itself. LL hooks are system-wide: if the game stalls while one is on, the
-        // PC's mouse or keyboard stalls with it (2026-12-05: PC frozen with the mouse captured just from standing near
-        // a pack NPC). So the mouse is hooked only with the dialogue on screen, the keyboard only with the game in
-        // front (UpdateHooks).
-        if (msg.message != WM_PARLEY_SET_HOOKS) continue;
-        const WPARAM want = msg.wParam;
-        if ((want & 1) && !g_keyboardHook) {
-            memset(g_swallowed, 0, sizeof g_swallowed);
-            g_keyboardHook = SetWindowsHookExW(WH_KEYBOARD_LL, KeyboardProc, g_module, 0);
-            Log(L"keyboard hook on%ls", g_keyboardHook ? L"" : L" (FAILED)");
-        } else if (!(want & 1) && g_keyboardHook) {
-            UnhookWindowsHookEx(g_keyboardHook);
-            g_keyboardHook = nullptr;
-            Log(L"keyboard hook off");
-        }
-        if ((want & 2) && !g_mouseHook) {
-            g_mouseHook = SetWindowsHookExW(WH_MOUSE_LL, MouseProc, g_module, 0);
-            Log(L"mouse hook on%ls", g_mouseHook ? L"" : L" (FAILED)");
-        } else if (!(want & 2) && g_mouseHook) {
-            UnhookWindowsHookEx(g_mouseHook);
-            g_mouseHook = nullptr;
-            Log(L"mouse hook off");
-        }
-    }
-    if (g_keyboardHook) UnhookWindowsHookEx(g_keyboardHook);
-    if (g_mouseHook) UnhookWindowsHookEx(g_mouseHook);
-    return 0;
-}
-
 void HandleKey(UINT vk) {
     const int n = (int)g_screen.options.size();
     if (vk == VK_ESCAPE) { Answer(0); return; }
@@ -946,11 +1062,10 @@ LRESULT CALLBACK WindowProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         case WM_PARLEY_TALK: {
             // Ask the engine for a conversation; it checks focus and distance before opening one.
             const std::string key = KeyName((unsigned)wp);
-            if (FILE* f = _wfopen((g_dataDir + L"talk_key.txt").c_str(), L"wb")) {
-                fprintf(f, "%s\n", key.c_str());
-                fclose(f);
-            }
-            Log(L"talk key %hs swallowed: conversation requested", key.c_str());
+            if (WriteWholeFile(g_dataDir + L"talk_key.txt", key + "\n"))
+                Log(L"talk key %hs swallowed: conversation requested", key.c_str());
+            else
+                Log(L"talk key %hs swallowed, but talk_key.txt not written (error %lu)", key.c_str(), GetLastError());
             return 0;
         }
         case WM_MOUSEMOVE: {
@@ -1390,41 +1505,23 @@ void MirrorPacks() {
 }
 
 // ---- main loop ----------------------------------------------------------------------------------------------------
-int g_hooksRequested = 0;   // bit 0 = keyboard, bit 1 = mouse
-
-// The keyboard hook is on while the dialogue or the prompt is on screen and while talk keys are armed, with the game
-// in front; the mouse hook only while the dialogue is on screen.
-void UpdateHooks() {
-    // A key swallowed on press keeps the keyboard hook alive until its release is swallowed too: the game's "Talk"
-    // item acts on key RELEASE (2026-12-05: the hook went off first and the release of T did the native greeting).
-    bool held = false;
-    for (int k = 0; k < 256 && !held; k++) held = g_swallowed[k];
-    // Game hung (window not responding): let go of everything, so the PC's mouse and keyboard don't hang with it.
-    const bool hung = g_game && IsHungAppWindow(g_game);
-    const bool front = !hung && GameReallyInFront();
-    const bool keyboard = !hung && (held || ((g_mode != 0 || g_talkArmed.load()) && front));
-    const bool mouse = g_visible.load() && front;
-    const int want = (keyboard ? 1 : 0) | (mouse ? 2 : 0);
-    if (want == g_hooksRequested || !g_hookThreadId || g_testMode == 1) return;
-    if (PostThreadMessageW(g_hookThreadId, WM_PARLEY_SET_HOOKS, (WPARAM)want, 0)) g_hooksRequested = want;
-}
-
 void Show(int mode) {
     if (mode == g_mode) return;
     const int before = g_mode;
     g_mode = mode;
     g_promptMode = mode == 2;
     const bool dialogue = mode == 1;
-    if (dialogue && !g_testMode) SubclassGameWindow(g_game);   // done on the first conversation
     if (dialogue != g_visible.load()) {
         g_visible = dialogue;
         g_lastMouseLParam = -1;
         if (dialogue) g_cursorX = g_cursorY = -1;   // Parley's cursor appears only once the mouse moves
         Log(L"dialogue %ls%ls", dialogue ? L"shown" : L"hidden: ", g_hideReason);
     }
-    LONG_PTR ex = GetWindowLongPtrW(g_window, GWL_EXSTYLE);
-    ex = dialogue ? (ex & ~WS_EX_TRANSPARENT) : (ex | WS_EX_TRANSPARENT);   // takes the mouse only during the dialogue
-    SetWindowLongPtrW(g_window, GWL_EXSTYLE, ex);
+    if (g_testMode == 1) {   // no input filter: the test window takes real clicks while the dialogue is shown
+        LONG_PTR ex = GetWindowLongPtrW(g_window, GWL_EXSTYLE);
+        ex = dialogue ? (ex & ~WS_EX_TRANSPARENT) : (ex | WS_EX_TRANSPARENT);
+        SetWindowLongPtrW(g_window, GWL_EXSTYLE, ex);
+    }
     if (mode) SetWindowPos(g_window, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
     else ShowWindow(g_window, SW_HIDE);
     if (mode == 2 || before == 2) Log(L"prompt %ls", mode == 2 ? L"shown" : L"hidden");
@@ -1462,7 +1559,6 @@ DWORD WINAPI Worker(LPVOID) {
     g_window = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT, kWindowClass,
                                L"Parley", WS_POPUP, 0, 0, 1, 1, g_game, nullptr, g_module, nullptr);
     g_windowAtomic = g_window;
-    CloseHandle(CreateThread(nullptr, 0, HookThread, nullptr, 0, &g_hookThreadId));
 
     int formatsHeight = 0;
     DWORD lastWindowCheck = 0, lastQueueCheck = 0, lastMirror = 0;
@@ -1476,10 +1572,10 @@ DWORD WINAPI Worker(LPVOID) {
         if (GetTickCount() - lastWindowCheck > 1000 || !IsWindow(g_game)) {
             lastWindowCheck = GetTickCount();
             UpdateGameWindow();
-        }
-        if (g_maxKeyDelay.load() > 30) {
-            Log(L"warning: a key waited %ld ms in the keyboard hook", g_maxKeyDelay.load());
-            g_maxKeyDelay = 0;
+            if (g_testMode != 1) {   // the click-through dialogue window leaves every click to the game window
+                SubclassWindow(g_game, L"game window");
+                CheckRawInputTargets();
+            }
         }
         if (g_native) {
             if (!speechTried) {
@@ -1504,7 +1600,6 @@ DWORD WINAPI Worker(LPVOID) {
         ReadScreen();
         const int mode = ShouldShowDialogue() ? 1 : (ShouldShowPrompt() ? 2 : 0);
         Show(mode);
-        UpdateHooks();
         if (mode) {
             RECT r;
             GetClientRect(g_game, &r);

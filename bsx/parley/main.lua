@@ -1,5 +1,5 @@
 -- Parley - NPC Dialogue Framework for Crimson Desert: the dialogue engine (BSX script, safe mode).
--- Author: Mikael0. Version 0.5.1.
+-- Author: Mikael0. Version 0.5.2.
 --
 -- Packs: data/packs/<pack>/dialogue.json, a compact copy that Parley.asi mirrors from bin64\Parley\packs\<pack>\
 -- (the voice files stay there and Parley.asi plays them). Pack format: docs/PACK_FORMAT.md.
@@ -23,7 +23,7 @@
 --
 -- BSX bus events: "parley.choice" {pack, npc, node, option, text, goto} and "parley.end" {pack, npc, reason}.
 
-local VERSION = "0.5.1"
+local VERSION = "0.5.2"
 local OPEN_RANGE = 4           -- m: Parley's own prompt (and its key) works within this range
 local TALK_RANGE = 5           -- m: the "Talk" item keys are armed within this range (the game's quick prompt
                                --    appears a little farther away than OPEN_RANGE)
@@ -402,6 +402,7 @@ local function clean(s) return (tostring(s or ""):gsub("[\r\n]", " ")) end
 
 local currentPrompt = nil   -- "Key|Action" of Parley's own prompt while the window is closed, or nil
 local talkArmed = false     -- a pack NPC with the "Talk" item is in range: the ASI swallows the item's keys
+local screenRetry = nil     -- the last screen.txt write failed: the "open" to write again on the next update
 local function writeScreen(open)
     local lines
     if open and convo then
@@ -421,7 +422,16 @@ local function writeScreen(open)
         end
         lines[#lines + 1] = "talk_armed=" .. (talkArmed and "1" or "0")
     end
-    pcall(bsx.fs.write, "screen.txt", table.concat(lines, "\n") .. "\n")
+    -- A write fails while any program has the file open (Parley.asi reading it, an antivirus scan): a lost screen
+    -- would leave the conversation open with nothing on screen, so update() writes it again.
+    local ok, res = pcall(bsx.fs.write, "screen.txt", table.concat(lines, "\n") .. "\n")
+    if ok and res ~= false then
+        if screenRetry ~= nil then log("screen.txt written on a retry") end
+        screenRetry = nil
+    else
+        if screenRetry == nil then log("screen.txt not written (" .. tostring(res) .. "); trying again") end
+        screenRetry = open and true or false
+    end
 end
 
 local function close(reason)
@@ -692,6 +702,7 @@ bsx.every(100, function() pcall(updatePromptPos) end)
 -- ---- main loop -------------------------------------------------------------------------------------
 local function update()
     clock = clock + 0.25
+    if screenRetry ~= nil then writeScreen(screenRetry) end
     local ps = game.player_state()
     if not ps or not ps.world_ready or game.in_cutscene() == true then
         if convo then close("cutscene") end

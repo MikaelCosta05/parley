@@ -1,5 +1,6 @@
 #!/bin/bash
 # Builds Parley.asi with MSYS2's GCC (UCRT64), statically linked. Output: asi/build/Parley.asi
+# Release builds use Microsoft Visual C++ instead: asi\build_msvc.bat. Both compile the same sources.
 # "bash build.sh test" also builds the out-of-game test host: asi/build/test_host.exe
 set -e
 cd "$(dirname "$0")"

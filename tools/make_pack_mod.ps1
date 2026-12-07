@@ -11,7 +11,7 @@
   ({ "name": "NHW_Beggar_3773", "key": 3773 }). Parley shows both for the NPC you are looking at: see MODDING.md.
 
 .EXAMPLE
-  powershell -ExecutionPolicy Bypass -File make_pack_mod.ps1 -Pack "C:\...\bin64\Parley\packs\blacksmith"
+  .\make_pack_mod.ps1 -Pack "C:\...\bin64\Parley\packs\blacksmith"
 #>
 param(
     [Parameter(Mandatory = $true)][string]$Pack,

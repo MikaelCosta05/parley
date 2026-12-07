@@ -65,16 +65,24 @@ With the game running, Parley re-reads your pack every few seconds after you sav
 
 ## 5. Make the pack's data mod
 
-The data mod gives your NPCs the **Talk** option in the Ctrl menu and in the quick prompt. It reads nothing from the
-game; it only lists your NPCs. In a PowerShell window:
+The data mod gives your NPCs the **Talk** option in the Ctrl menu and in the quick prompt. It is two small text
+files and needs no tool: copy the example's.
 
-```powershell
-powershell -ExecutionPolicy Bypass -File make_pack_mod.ps1 -Pack "<game>\bin64\Parley\packs\my_pack" -Author "YourName"
-```
+1. Copy `<game>\mods\Parley - Monk` to `<game>\mods\Parley - Blacksmith` (use your pack's name).
+2. In its `modinfo.json`, change `title`, `name`, `author`, `version` and `description`.
+3. In its `Parley.field.json`, change the same fields inside `"modinfo"`, then the NPC names: every NPC of your
+   `npcs` list needs the two lines the monks have, one for `interaction_info_list` and one for
+   `interaction_info_list_with_recursive_child`. Keep `"new": 1950001` (the Talk option from Parley - Base).
 
-It writes `my_pack\dmm\Parley - <Display name>\`. Copy that folder into `<game>\mods\`, enable it in DMM, mount,
-and restart the game. Remove `"ctrl_menu": false` if you set it in step 3. Make the mod again whenever you change
-`npcs`.
+   ```json
+   { "entry": "NHM_Citizen_3055", "op": "list_append", "field": "interaction_info_list", "new": 1950001 },
+   { "entry": "NHM_Citizen_3055", "op": "list_append", "field": "interaction_info_list_with_recursive_child", "new": 1950001 }
+   ```
+
+4. Enable it in DMM, mount, and restart the game. Remove `"ctrl_menu": false` if you set it in step 3. Update the
+   list whenever you change `npcs`.
+
+Prefer to generate them? See [Appendix: make the data mod with PowerShell](#appendix-make-the-data-mod-with-powershell).
 
 ## 6. Publish
 
@@ -94,3 +102,53 @@ pack was tested on.
 If two packs list the same NPC, only one of them talks for that NPC; the BSX log names both and says which one is
 used.
 Their data mods both add the same Talk option, which is harmless.
+
+## Appendix: make the data mod with PowerShell
+
+Optional: instead of editing the example's files by hand, this function writes both from your `dialogue.json`. It
+only reads that file and writes the two JSON files into a new folder; it reads nothing from the game.
+
+1. Open **PowerShell** (Start menu, type "PowerShell").
+2. Copy the whole block below, paste it into the window and press Enter. This only defines the function.
+3. Run it with your pack folder, for example:
+   `New-ParleyPackMod -Pack "C:\...\bin64\Parley\packs\blacksmith" -Author "YourName"`
+4. It writes `blacksmith\dmm\Parley - <Display name>\`: copy that folder into `<game>\mods\` and enable it in DMM.
+
+```powershell
+function New-ParleyPackMod {
+    param(
+        [Parameter(Mandatory = $true)][string]$Pack,   # folder with your dialogue.json
+        [string]$Out = "",                             # where to write the mod (default: <pack>\dmm)
+        [string]$Author = "",
+        [string]$Version = "1.0.0",
+        [string]$Description = ""
+    )
+    $TalkKey = 1950001   # the Talk option created by "Parley - Base"
+    $packDir = (Resolve-Path $Pack).Path
+    $json = Join-Path $packDir 'dialogue.json'
+    if (-not (Test-Path $json)) { Write-Error "No dialogue.json in $packDir"; return }
+    $d = Get-Content $json -Raw -Encoding UTF8 | ConvertFrom-Json
+    $display = if ($d.display_name) { [string]$d.display_name } else { Split-Path $packDir -Leaf }
+    if (-not $d.npcs) { Write-Error "dialogue.json has no npcs"; return }
+    $intents = @()
+    foreach ($npc in @($d.npcs)) {
+        foreach ($field in 'interaction_info_list', 'interaction_info_list_with_recursive_child') {
+            $intents += [ordered]@{ entry = [string]$npc; op = 'list_append'; field = $field; new = $TalkKey }
+        }
+    }
+    $modName = "Parley - $display"
+    if (-not $Out) { $Out = Join-Path $packDir 'dmm' }
+    $root = Join-Path $Out $modName
+    New-Item -ItemType Directory -Force $root | Out-Null
+    if (-not $Description) { $Description = "Parley dialogue pack: talk to $display. Requires Parley." }
+    $info = [ordered]@{ title = $modName; name = $modName; version = $Version; author = $Author
+        description = $Description; game_version = '2.06.01'; game_build = '1.0.0.3850'
+        requires = @('Parley - Base'); requires_dlc = $false }
+    $field = [ordered]@{ modinfo = $info; format = 3; format_minor = 1
+        targets = @([ordered]@{ file = 'characterinfo.pabgb'; intents = $intents }) }
+    $utf8 = New-Object System.Text.UTF8Encoding($false)
+    [IO.File]::WriteAllText((Join-Path $root 'modinfo.json'), ($info | ConvertTo-Json -Depth 5), $utf8)
+    [IO.File]::WriteAllText((Join-Path $root 'Parley.field.json'), ($field | ConvertTo-Json -Depth 8), $utf8)
+    Write-Host "Made $root. Copy it into <game>\mods and enable it in DMM."
+}
+```

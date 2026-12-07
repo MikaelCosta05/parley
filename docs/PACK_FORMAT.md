@@ -49,8 +49,8 @@ Limits:
 - Voice files must be **WAV PCM**. `volume` only applies to 16-bit WAV files.
 
 **The pack's data mod.** The "Talk" item in the NPC's menus comes from a tiny data mod, **"Parley - <Pack>"**, that
-the pack author makes with `tools/make_pack_mod.ps1` (no game data needed, see `MODDING.md`) and ships with the
-pack. It requires **"Parley - Base"**, which ships with Parley and also provides the mouth movement for every voice
+the pack author makes by copying the example's (`mods\Parley - Monk`; two JSON files, see `MODDING.md`) and ships
+with the pack. It requires **"Parley - Base"**, which ships with Parley and also provides the mouth movement for every voice
 in the game. Make it again whenever you change `npcs`. A pack also works without its data mod: set
 `"ctrl_menu": false` so the conversation opens through Parley's own prompt.
 

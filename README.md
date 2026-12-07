@@ -4,7 +4,7 @@ Skyrim-style conversations for Crimson Desert NPCs: a dialogue window with branc
 lip movement, gestures, per-save memory and conditions. Parley is a framework: the conversations come from
 **dialogue packs**, plain JSON files anyone can write.
 
-Author: **Mikael0** · Version **0.5.1** · Game build **1.0.0.3850** (2.06.01)
+Author: **Mikael0** · Version **0.5.2** · Game build **1.0.0.3850** (2.06.01)
 
 ## Features
 
@@ -35,10 +35,10 @@ BSX's safe tier).
 
 ## Installation
 
-1. Extract the main archive (`Parley-0.5.1.zip`) into the game folder (the one with `bin64`). It installs:
+1. Extract the main archive (`Parley-0.5.2.zip`) into the game folder (the one with `bin64`). It installs:
    - `bin64\Parley.asi`
    - `bin64\BSX\scripts\parley\` (the engine)
-   - `bin64\Parley\` (packs folder with an example pack, docs and the modder tool; `Parley.ini` is created on
+   - `bin64\Parley\` (packs folder with an example pack, and the docs; `Parley.ini` is created on
      first start)
    - `mods\Parley - Base\` ("Talk only") and `mods\Parley - Monk\` (the example pack's data mod)
 2. For lip movement, also extract the **Parley - Base** file of your game's **voice language** (for example
@@ -96,22 +96,34 @@ own prompt and voice files keep working, and the rest comes back when Parley is 
 
 Everything in the release is built from this repository; nothing else is downloaded or embedded.
 
-- **Parley.asi** (`asi/`, C++17, Windows API + Direct2D/DirectWrite only, no third-party libraries): install
-  [MSYS2](https://www.msys2.org/) with the UCRT64 GCC (`pacman -S mingw-w64-ucrt-x86_64-gcc`), then in a UCRT64
-  shell run `bash asi/build.sh`. Output: `asi/build/Parley.asi`. The command it runs:
-  `g++ -std=c++17 -O2 -shared -static -static-libgcc -static-libstdc++ -s -DUNICODE -D_UNICODE -o build/Parley.asi parley.cpp -ld2d1 -ldwrite -luser32 -lgdi32 -lole32 -lwinmm -lversion`
+- **Parley.asi** (`asi/`, C++17, Windows API + Direct2D/DirectWrite only, no third-party libraries): release builds
+  use Microsoft Visual C++. Install Visual Studio 2022 or later, or the free
+  [Build Tools for Visual Studio](https://visualstudio.microsoft.com/downloads/#build-tools-for-visual-studio-2022)
+  with "Desktop development with C++", then run `asi\build_msvc.bat`. Output: `asi\build\Parley.asi` (static C
+  runtime, so no Visual C++ Redistributable is needed; Control Flow Guard, ASLR and DEP on).
+  GCC works too: in an [MSYS2](https://www.msys2.org/) UCRT64 shell with `mingw-w64-ucrt-x86_64-gcc`, run
+  `bash asi/build.sh`.
 - **The engine** (`bsx/parley/main.lua`) is plain Lua run by BSX; no build step.
 - **Parley - Base** data mod: `python tools/build_base.py --game "<Crimson Desert folder>" --out "dist/Parley - Base"`
   (Python 3.12+, standard library only; reads the game's own archives).
-- **Release archives**: `python tools/package_release.py` (after the two steps above and `tools/make_pack_mod.ps1`
-  on `packs/example_monk` with `-Out dist`).
+- **Release archives**: `python tools/package_release.py` (after the two steps above and the example's data mod in
+  `dist/Parley - Monk`, which `tools/make_pack_mod.ps1 -Pack packs/example_monk -Out dist` writes). It refuses an
+  ASI that is not the MSVC build of this version.
 
-What Parley.asi does at the system level, for reviewers: it draws its window with Direct2D; installs low-level
-keyboard and mouse hooks (`SetWindowsHookEx`) only while the dialogue window or Parley's prompt is up, to keep those
-keys from reaching the game; reads the game's own memory (`ReadProcessMemory` on its host process) and swaps one
-pointer in a game vtable (`VirtualProtect`, no game code is rewritten) to see the "Talk" interaction and to ask NPCs
-for native lines and gestures, only on the game build it was made for; plays WAV files with `PlaySound`. It makes no network connections and only runs
-inside `CrimsonDesert.exe`.
+What Parley.asi does at the system level, for reviewers:
+
+- It only runs inside `CrimsonDesert.exe` (it returns at once in any other program the ASI loader starts).
+- It draws its window with Direct2D: a click-through layered window owned by the game window.
+- It reads keys and mouse inside the game's own window procedure (a window subclass: `SetWindowLongPtrW`,
+  `GetRawInputData`), to keep the dialogue keys from reaching the game. There are no system-wide hooks: nothing
+  outside the game is ever seen or touched.
+- On the game build it was made for only, it reads the game's memory directly (each page checked with
+  `VirtualQuery` first) and swaps one pointer in a game vtable (`VirtualProtect`; no game code is rewritten) to see
+  the "Talk" interaction and to ask NPCs for native lines and gestures. It calls the game's own Wwise exports
+  (`GetProcAddress` on `CrimsonDesert.exe`) to mute the lip-sync carrier lines.
+- It plays pack voice files with `PlaySound`.
+- It writes only in `bin64\Parley` and `bin64\BSX\scripts\parley\data`. It starts no processes and makes no network
+  connections.
 
 ## Credits
 

@@ -1,7 +1,7 @@
 // Out-of-game test host for Parley.asi: a 1600x900 window with a background image that loads the DLL.
 // Usage: test_host.exe <background image or -> <path\Parley.asi> [offscreen]
-// With PARLEY_TEST=1 the ASI draws although no game is in front, installs no hooks and saves
-// BSX\scripts\parley\data\screen.bmp next to the ASI (PARLEY_TEST=2: the same with the real hooks, for latency tests).
+// With PARLEY_TEST=1 the ASI draws although no game is in front, filters no input and saves
+// BSX\scripts\parley\data\screen.bmp next to the ASI (PARLEY_TEST=2: the same with the input filter on this window).
 // "offscreen" places the window beyond the desktop, so a test never covers what the user is doing; the screenshot
 // comes from the ASI's own buffer, not from the screen.
 #ifndef UNICODE
@@ -9,11 +9,34 @@
 #endif
 #include <windows.h>
 #include <gdiplus.h>
+#include <cstdio>
 #include <cwchar>
 
 static Gdiplus::Image* g_background = nullptr;
+static FILE* g_input = nullptr;   // host_input.txt: every key, button and wheel event that reached this window
+
+static void Note(const char* what, unsigned value, bool down) {
+    if (!g_input) return;
+    fprintf(g_input, "%s %u %s\n", what, value, down ? "down" : "up");
+    fflush(g_input);
+}
 
 LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
+    switch (m) {
+        case WM_KEYDOWN: case WM_SYSKEYDOWN: Note("key", (unsigned)wp, true); break;
+        case WM_KEYUP: case WM_SYSKEYUP: Note("key", (unsigned)wp, false); break;
+        case WM_LBUTTONDOWN: case WM_RBUTTONDOWN: case WM_MOUSEWHEEL: Note("mouse", m, true); break;
+        case WM_INPUT: {
+            RAWINPUT in;
+            UINT size = sizeof in;
+            if (GetRawInputData(reinterpret_cast<HRAWINPUT>(lp), RID_INPUT, &in, &size, sizeof(RAWINPUTHEADER)) == (UINT)-1) break;
+            if (in.header.dwType == RIM_TYPEKEYBOARD)
+                Note("raw", in.data.keyboard.VKey, !(in.data.keyboard.Flags & RI_KEY_BREAK));
+            else if (in.header.dwType == RIM_TYPEMOUSE && in.data.mouse.usButtonFlags)
+                Note("rawbutton", in.data.mouse.usButtonFlags, true);
+            break;
+        }
+    }
     if (m == WM_PAINT) {
         PAINTSTRUCT ps;
         HDC dc = BeginPaint(h, &ps);
@@ -52,6 +75,10 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int) {
     HWND h = CreateWindowExW(offscreen ? WS_EX_TOOLWINDOW : 0, L"ParleyTestHost", L"Parley - test", WS_OVERLAPPEDWINDOW,
                              x, y, r.right - r.left, r.bottom - r.top, nullptr, nullptr, inst, nullptr);
     ShowWindow(h, SW_SHOWNOACTIVATE);   // never take the focus from whoever is using the PC
+    // Like the game: keyboard and mouse through Raw Input (following the focus) plus the legacy messages.
+    RAWINPUTDEVICE devices[2] = {{0x01, 0x06, 0, nullptr}, {0x01, 0x02, 0, nullptr}};
+    RegisterRawInputDevices(devices, 2, sizeof(RAWINPUTDEVICE));
+    g_input = _wfopen(L"host_input.txt", L"w");
     if (argc > 2) LoadLibraryW(argv[2]);
     MSG msg;
     while (GetMessageW(&msg, nullptr, 0, 0)) {
