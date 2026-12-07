@@ -1,0 +1,15 @@
+# Private notes and test helpers (author's machine only)
+dev-notes/
+dev-tools/game_test/
+packs/elowen/
+
+# Build outputs, release archives and local environments
+asi/build/
+dist/
+dev-tools/art/.venv/
+dev-tools/art/shots/
+__pycache__/
+*.pyc
+
+# Original CDMW sources kept only for reference (tools/game_archive.py is the derived code; the MIT LICENSE stays)
+tools/third_party/cdmw_archive/*.py

@@ -1,0 +1,46 @@
+{
+  "format": 1,
+  "display_name": "Monk",
+  "npcs": ["NHM_Priest_Monk_100022", "NHM_Priest_Monk_100023"],
+  "exit_text": "Farewell.",
+  "nodes": {
+    "start": {
+      "text": "Peace be with you, traveller.",
+      "gesture": "wave",
+      "variants": [
+        { "if": ["_hours_since>=2", "_hour>=5", "_hour<12"], "text": "Good morning. The bells rang early today." },
+        { "if": ["_hours_since>=2", "_hour>=20"], "text": "It is late to be wandering. What troubles you?" },
+        { "if": ["_hours_since>=2", "blessed"], "text": "Ah, the one I blessed. I hope it still keeps you safe." },
+        { "if": "_hours_since<2", "text": "Back so soon? Speak, I am listening.", "gesture": false }
+      ],
+      "options": [
+        { "text": "Who are you?", "goto": "who" },
+        { "text": "Could you bless me?", "if": "!blessed", "goto": "bless" },
+        { "text": "Tell me about this place.", "goto": "place" },
+        { "text": "Farewell.", "end": true }
+      ]
+    },
+    "who": {
+      "text": "Just a monk who sweeps the steps and listens to whoever climbs them.",
+      "options": [
+        { "text": "I have another question.", "goto": "start" },
+        { "text": "Farewell.", "end": true }
+      ]
+    },
+    "bless": {
+      "text": "Lower your head, then... There. Walk carefully, and come back in one piece.",
+      "gesture": "thank",
+      "do": ["blessed=1", "blessings+=1"],
+      "options": [
+        { "text": "Thank you, brother.", "goto": "start" }
+      ]
+    },
+    "place": {
+      "text": "Pilgrims come and go. Some leave coins, some leave stories. The stories are worth more.",
+      "options": [
+        { "text": "I have another question.", "goto": "start" },
+        { "text": "Farewell.", "end": true }
+      ]
+    }
+  }
+}

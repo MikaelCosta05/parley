@@ -1,0 +1,7 @@
+{
+  "name": "Parley - NPC dialogue engine",
+  "version": "0.5.0",
+  "author": "Mikael0",
+  "lua_api": 8,
+  "uses": ["player", "positions", "snapshots", "world", "ui", "bus"]
+}
