@@ -155,10 +155,10 @@ What Parley.asi does at the system level, for reviewers:
   executable's import table; no game code is rewritten), so the controller does not move the character while the
   dialogue is open.
 - It asks CDAL (`cdal.dll`, through `GetProcAddress`) where the game functions it uses are. Where CDAL confirms them,
-  or on the game build Parley was made for, it reads the game's memory directly (each page checked with
-  `VirtualQuery` first) and swaps one pointer in a game vtable (`VirtualProtect`; no game code is rewritten) to see
-  the "Talk" interaction and to ask NPCs for native lines and gestures. It calls the game's own Wwise exports
-  (`GetProcAddress` on `CrimsonDesert.exe`) to mute the lip-sync carrier lines.
+  it hooks `ClientRequest::SendPacket` through CDAL's shared hook manager to observe the "Talk" interaction and
+  reads the game's memory directly (each page checked with `VirtualQuery` first) to ask NPCs for native lines and
+  gestures. It calls the game's own Wwise exports (`GetProcAddress` on `CrimsonDesert.exe`) to mute the lip-sync
+  carrier lines.
 - It plays pack voice files with `PlaySound`. When a pack author presses the `InspectKey` (off by default) it puts
   the aimed NPC's name on the clipboard.
 - It writes only in `bin64\Parley` (including each pack's `report.txt`) and `bin64\BSX\scripts\parley\data`. It starts no processes and makes no network

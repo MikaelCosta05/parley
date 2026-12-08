@@ -60,16 +60,16 @@ inline const wchar_t* Request(uintptr_t actor, uint16_t type, uint16_t param) {
 // ClientAiActorComponent (0xa7f990) queues an event on the component (+0x7a0, 0xc8-byte entries: time, event, flag)
 // under the owner's lock: enqueue(comp, &result, delay, &event, flag). Callers that send a "plain" event (0x9b28a7,
 // 0xd0532c) do: key = {0xFFFF, hash, tail}; constructor 0x19e8f90(&event, &key); slot51(comp, &result, 0, &event, 0).
-// The tail comes from 0x2363c20(hash) (a table lookup with no side effects), as in ClientFrameEventAIEvent
+// The tail comes from 0x2363c20(hash) (CDAL ID 2754, a table lookup with no side effects), as in ClientFrameEventAIEvent
 // (0x948120). The event is 0xb8 bytes and allocates nothing. The code bytes are checked before every call.
-// The first bytes of the three functions are checked again before every call (game_addresses.h, kKnown).
+// The first bytes of the three functions are checked again before every call (game_addresses.h, kExpectedBytes).
 inline bool StillThere(const addr::Site& s, const char* name) {
-    const addr::Known* k = addr::FindKnown(name);
+    const addr::ExpectedBytes* k = addr::FindExpectedBytes(name);
     return s.address && k && addr::BytesAt(s.address, k->bytes, 12);
 }
 
-// Sends the actor the AI event with the given hash (aieventtableinfo.key_hash), delayed by `delay` on the game clock
-// (unit of 0x16c5580 not verified; 0 = now). Returns a log line.
+// Sends the actor the AI event with the given hash (aieventtableinfo.key_hash), delayed by `delay` ms on the game clock
+// (EnqueueEvent calls GameClock::GetMilliseconds, CDAL ID 333, and adds `delay`; 0 = now). Returns a log line.
 inline const wchar_t* SendAiEvent(uintptr_t actor, uint32_t hash, uint64_t delay) {
     if (!addr::EventsReady()) return L"AI events: game addresses not available; nothing sent";
     if (!StillThere(addr::g_eventConstruct, "AiEvent::Construct") || !StillThere(addr::g_eventTail, "AiEvent::Tail") ||

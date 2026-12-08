@@ -1,17 +1,16 @@
-// Game addresses for Parley's native features (native lines and mouth carriers, AI events, the send-queue observer).
+// Game addresses for Parley's native features (native lines and mouth carriers, AI events, and the SendPacket observer).
 //
-// With CDAL installed (bin64\cdal.dll, which BSX needs anyway), the addresses come from it, so a game update only needs
-// CDAL's data and Parley's site pack updated, not a new Parley.asi:
-// - ClientRequest::Framework from CDAL's own database (id 336);
+// Addresses come from CDAL (bin64\cdal.dll, which BSX needs anyway), so a game update only needs CDAL's data and
+// Parley's site pack updated, not a new Parley.asi:
+// - ClientRequest::SendPacket from CDAL's own database (resolved by name, never a raw numeric ID);
 // - the rest from Parley's site pack, bin64\CDAL\packs\parley\ (made with CDAL's pack tool from asi\cdal_pack\pack.json).
 //   A function Parley calls must come back Verified (its code is the one Parley was made for) or, on a game build the
 //   pack has no file for yet, Scanned with the first bytes Parley expects.
-// Without CDAL or the pack, the addresses known for game build 1.0.0.3850 are used, on that build only.
 //
-// cdal.dll is called through GetProcAddress with the C ABI of CDAL 0.8's cdal.h, declared here; Parley contains no
-// CDAL code and works without it.
+// cdal.dll is called through GetProcAddress with the C ABI of CDAL's cdal.h / hooks.h; Parley contains no CDAL code.
 #pragma once
 #include <windows.h>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <string>
@@ -21,29 +20,24 @@ namespace addr {
 
 struct Site {
     uintptr_t address = 0;
-    const char* how = "missing";   // where it came from: "pack", "pack, scanned", "CDAL", "RTTI", "built-in"
+    const char* how = "missing";   // where it came from: "pack", "pack, scanned", "CDAL", "RTTI"
 };
 
-inline Site g_aiVtable, g_requestDialogue, g_enqueueEvent, g_eventConstruct, g_eventTail, g_sendqPush, g_framework;
+inline Site g_aiVtable, g_requestDialogue, g_enqueueEvent, g_eventConstruct, g_eventTail, g_sendPacket;
+inline uint32_t g_sendPacketId = 0;
 
-constexpr const char* kReferenceBuild = "1.0.0.3850";
-constexpr uint32_t kCdalFramework = 336;   // ClientRequest::Framework
 constexpr const char* kAiComponentType = ".?AVClientAiActorComponent@pa@@";
 
-// Build 1.0.0.3850 (RVAs) and the first bytes of the functions, as checked before trusting a scanned address.
-struct Known { const char* site; uintptr_t rva; uint8_t bytes[12]; bool bytesKnown; };
-inline const Known kKnown[] = {
-    {"AiActorComponent::vftable", 0x5B57D80, {}, false},
-    {"AiActorComponent::RequestDialogue", 0xA81370, {}, false},   // a jump into the protector's VM: no stable bytes
-    {"AiActorComponent::EnqueueEvent", 0xA7F990, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x6C, 0x24, 0x10, 0x48, 0x89}, true},
-    {"AiEvent::Construct", 0x19E8F90, {0x40, 0x53, 0x48, 0x83, 0xEC, 0x30, 0xC7, 0x01, 0xFF, 0xFF, 0x00, 0x00}, true},
-    {"AiEvent::Tail", 0x2363C20, {0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x8B, 0xD9, 0xB9, 0x9C, 0x00, 0x00}, true},
-    {"SendQueue::Push", 0x16E9A10, {0x48, 0x89, 0x5C, 0x24, 0x10, 0x48, 0x89, 0x74, 0x24, 0x18, 0x57, 0x48}, true},
+// First bytes checked when a site-pack function is only Scanned (or before calling AI event functions).
+struct ExpectedBytes { const char* site; uint8_t bytes[12]; };
+inline const ExpectedBytes kExpectedBytes[] = {
+    {"AiActorComponent::EnqueueEvent", {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x6C, 0x24, 0x10, 0x48, 0x89}},
+    {"AiEvent::Construct", {0x40, 0x53, 0x48, 0x83, 0xEC, 0x30, 0xC7, 0x01, 0xFF, 0xFF, 0x00, 0x00}},
+    {"AiEvent::Tail", {0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x8B, 0xD9, 0xB9, 0x9C, 0x00, 0x00}},
 };
-constexpr uintptr_t kFrameworkRva = 0x73F0CB0;
 
-inline const Known* FindKnown(const char* site) {
-    for (const Known& k : kKnown)
+inline const ExpectedBytes* FindExpectedBytes(const char* site) {
+    for (const ExpectedBytes& k : kExpectedBytes)
         if (!strcmp(k.site, site)) return &k;
     return nullptr;
 }
@@ -53,7 +47,7 @@ inline bool BytesAt(uintptr_t address, const uint8_t* expected, size_t n) {
     return address && n <= sizeof(read) && safemem::Copy((const void*)address, read, n) && memcmp(read, expected, n) == 0;
 }
 
-// ---- cdal.dll ----
+// ---- cdal.dll C ABI ----
 struct EntryInfo {   // cdal_entry_info
     uint32_t struct_size;
     uint32_t id;
@@ -66,17 +60,45 @@ struct EntryInfo {   // cdal_entry_info
 };
 enum { kMissing = 0, kResolved = 1, kVerified = 2, kScanned = 3 };
 
+struct HookOptions {   // cdal_hook_options
+    uint32_t struct_size;
+    const char* owner;
+    int32_t priority;
+};
+
+struct FeatureReport {   // cdal_feature_report (API 6 prefix, error_code appended in API 9)
+    uint32_t struct_size;
+    const char* owner;
+    const char* feature;
+    uint32_t state;      // 1 on, 2 off
+    const char* reason;
+    const uint32_t* ids;
+    uint32_t id_count;
+    uint32_t error_code;
+};
+
+enum FeatureError : uint32_t {
+    kErrNone = 0,
+    kErrMissingId = 1,
+    kErrHookConflict = 2,
+    kErrHookFailed = 3,
+};
+
 struct Cdal {
     HMODULE dll = nullptr;
     void* pack = nullptr;
+    uint32_t api = 0;
     uint32_t (*apiVersion)() = nullptr;
     int (*init)() = nullptr;
     uintptr_t (*address)(uint32_t) = nullptr;
+    uint32_t (*idByName)(const char*) = nullptr;
     uintptr_t (*vtableByType)(const char*) = nullptr;
     const char* (*buildName)() = nullptr;
     int (*packOpen)(const char*, const void*, void**) = nullptr;
     int (*packLookup)(void*, uint32_t, EntryInfo*) = nullptr;
     uint32_t (*packIdByName)(void*, const char*) = nullptr;
+    int (*hookFunctionId)(uint32_t, void*, void**, const HookOptions*, uint32_t*) = nullptr;
+    int (*reportFeature)(const FeatureReport*) = nullptr;
     const char* (*lastError)() = nullptr;
 };
 inline Cdal g_cdal;
@@ -97,21 +119,25 @@ inline void OpenCdal(std::wstring& log) {
     Get(m, c.apiVersion, "cdal_api_version");
     Get(m, c.init, "cdal_init");
     Get(m, c.address, "cdal_address");
+    Get(m, c.idByName, "cdal_id_by_name");
     Get(m, c.vtableByType, "cdal_vtable_by_type");
     Get(m, c.buildName, "cdal_build_name");
     Get(m, c.packOpen, "cdal_pack_open");
     Get(m, c.packLookup, "cdal_pack_lookup");
     Get(m, c.packIdByName, "cdal_pack_id_by_name");
+    Get(m, c.hookFunctionId, "cdal_hook_function_id");
+    Get(m, c.reportFeature, "cdal_report_feature");
     Get(m, c.lastError, "cdal_last_error");
-    const uint32_t api = c.apiVersion ? c.apiVersion() : 0;
-    if (api < 4 || !c.init || !c.address || !c.packOpen || !c.packLookup || !c.packIdByName) {
-        log += L"CDAL: cdal.dll is too old (API " + std::to_wstring(api) + L"; 4 or later is needed)\n";
+    c.api = c.apiVersion ? c.apiVersion() : 0;
+    if (c.api < 4 || !c.init || !c.address || !c.idByName || !c.packOpen || !c.packLookup || !c.packIdByName ||
+        !c.hookFunctionId) {
+        log += L"CDAL: cdal.dll is too old (API " + std::to_wstring(c.api) + L"; 4 or later is needed)\n";
         c.dll = nullptr;
         return;
     }
     const int r = c.init();
     wchar_t line[200];
-    swprintf(line, 200, L"CDAL: API %u, cdal_init %d, database %hs\n", api, r,
+    swprintf(line, 200, L"CDAL: API %u, cdal_init %d, database %hs\n", c.api, r,
              c.buildName && c.buildName() && *c.buildName() ? c.buildName() : "(none)");
     log += line;
     const int p = c.packOpen("parley", nullptr, &c.pack);
@@ -137,57 +163,39 @@ inline Site FromPack(const char* name, bool isFunction) {
         s.how = e.status == kScanned ? "pack, scanned" : "pack";
         return s;
     }
-    const Known* k = FindKnown(name);
-    if (e.status == kScanned && k && k->bytesKnown && BytesAt(e.address, k->bytes, 12)) {
+    const ExpectedBytes* k = FindExpectedBytes(name);
+    if (e.status == kScanned && k && BytesAt(e.address, k->bytes, 12)) {
         s.address = e.address;
         s.how = "pack, scanned";
     }
     return s;
 }
 
-inline Site BuiltIn(const char* name, bool referenceBuild) {
-    Site s;
-    const Known* k = FindKnown(name);
-    if (!referenceBuild || !k) return s;
-    s.address = (uintptr_t)GetModuleHandleW(nullptr) + k->rva;
-    if (k->bytesKnown && !BytesAt(s.address, k->bytes, 12)) { s.address = 0; return s; }
-    s.how = "built-in";
-    return s;
-}
-
-inline Site Pick(const char* name, bool isFunction, bool referenceBuild) {
-    Site s = FromPack(name, isFunction);
-    return s.address ? s : BuiltIn(name, referenceBuild);
-}
-
-// Resolves every address. Returns the log lines. Call once, from Parley's worker thread, after the game window exists.
-inline std::wstring Resolve(const std::string& build) {
+// Resolves every address through CDAL and Parley's site pack. Returns log lines. Call once from the worker thread.
+inline std::wstring Resolve() {
     std::wstring log;
-    const bool reference = build == kReferenceBuild;
     OpenCdal(log);
-    g_aiVtable = Pick("AiActorComponent::vftable", false, reference);
+    g_aiVtable = FromPack("AiActorComponent::vftable", false);
     if (!g_aiVtable.address && g_cdal.dll && g_cdal.vtableByType) {
         g_aiVtable.address = g_cdal.vtableByType(kAiComponentType);
         if (g_aiVtable.address) g_aiVtable.how = "RTTI";
     }
-    g_requestDialogue = Pick("AiActorComponent::RequestDialogue", true, reference);
-    g_enqueueEvent = Pick("AiActorComponent::EnqueueEvent", true, reference);
-    g_eventConstruct = Pick("AiEvent::Construct", true, reference);
-    g_eventTail = Pick("AiEvent::Tail", true, reference);
-    g_sendqPush = Pick("SendQueue::Push", true, reference);
-    if (g_cdal.dll && g_cdal.address) {
-        g_framework.address = g_cdal.address(kCdalFramework);
-        if (g_framework.address) g_framework.how = "CDAL";
-    }
-    if (!g_framework.address && reference) {
-        g_framework.address = (uintptr_t)GetModuleHandleW(nullptr) + kFrameworkRva;
-        g_framework.how = "built-in";
+    g_requestDialogue = FromPack("AiActorComponent::RequestDialogue", true);
+    g_enqueueEvent = FromPack("AiActorComponent::EnqueueEvent", true);
+    g_eventConstruct = FromPack("AiEvent::Construct", true);
+    g_eventTail = FromPack("AiEvent::Tail", true);
+    if (g_cdal.dll && g_cdal.idByName && g_cdal.address) {
+        g_sendPacketId = g_cdal.idByName("ClientRequest::SendPacket");
+        if (g_sendPacketId) {
+            g_sendPacket.address = g_cdal.address(g_sendPacketId);
+            if (g_sendPacket.address) g_sendPacket.how = "CDAL";
+        }
     }
     const uintptr_t base = (uintptr_t)GetModuleHandleW(nullptr);
     const struct { const char* name; const Site& s; } all[] = {
         {"AiActorComponent vtable", g_aiVtable}, {"RequestDialogue", g_requestDialogue},
         {"EnqueueEvent", g_enqueueEvent}, {"AiEvent construct", g_eventConstruct}, {"AiEvent tail", g_eventTail},
-        {"send queue push", g_sendqPush}, {"ClientRequest framework", g_framework}};
+        {"ClientRequest::SendPacket", g_sendPacket}};
     for (const auto& a : all) {
         wchar_t line[160];
         if (a.s.address)
@@ -199,12 +207,24 @@ inline std::wstring Resolve(const std::string& build) {
     return log;
 }
 
+inline void ReportFeature(const char* feature, bool on, const char* reason = nullptr,
+                          const uint32_t* ids = nullptr, uint32_t idCount = 0,
+                          uint32_t errorCode = kErrNone) {
+    if (!g_cdal.dll || !g_cdal.reportFeature || !feature || !*feature) return;
+    FeatureReport r{};
+    r.struct_size = g_cdal.api >= 9 ? sizeof(FeatureReport) : static_cast<uint32_t>(offsetof(FeatureReport, error_code));
+    r.owner = "Parley";
+    r.feature = feature;
+    r.state = on ? 1u : 2u;
+    r.reason = (!on && reason && *reason) ? reason : nullptr;
+    r.ids = ids;
+    r.id_count = idCount;
+    r.error_code = on ? kErrNone : errorCode;
+    (void)g_cdal.reportFeature(&r);
+}
+
 inline bool SpeechReady() { return g_aiVtable.address && g_requestDialogue.address; }
 inline bool EventsReady() { return g_aiVtable.address && g_enqueueEvent.address && g_eventConstruct.address && g_eventTail.address; }
-// The observer reads the queue at offsets that only the push function's code pins down: it needs that function to be
-// the one Parley was made for (verified or built-in), not merely found.
-inline bool SendQueueReady() {
-    return g_framework.address && g_sendqPush.address && strcmp(g_sendqPush.how, "pack, scanned") != 0;
-}
+inline bool SendPacketReady() { return g_cdal.dll && g_cdal.hookFunctionId && g_sendPacketId && g_sendPacket.address; }
 
 }  // namespace addr

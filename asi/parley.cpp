@@ -404,7 +404,7 @@ void WriteAsiStatus() {
 }
 
 void ResolveNative() {
-    const std::wstring lines = addr::Resolve(g_build);
+    const std::wstring lines = addr::Resolve();
     for (size_t a = 0, b; a < lines.size(); a = b + 1) {
         b = lines.find(L'\n', a);
         if (b == std::wstring::npos) b = lines.size();
@@ -412,7 +412,24 @@ void ResolveNative() {
     }
     g_speechOn = addr::SpeechReady();
     g_eventsOn = addr::EventsReady();
-    g_sendqOn = addr::SendQueueReady();
+    std::string sendErr;
+    g_sendqOn = addr::SendPacketReady() && sendq::Install(&sendErr);
+    if (g_sendqOn) {
+        Log(L"send packet: CDAL hook installed on ClientRequest::SendPacket");
+    } else {
+        if (sendErr.empty()) sendErr = "ClientRequest::SendPacket not resolved by CDAL";
+        Log(L"send packet: disabled (%hs)", sendErr.c_str());
+    }
+    const bool hasId = addr::g_sendPacketId != 0;
+    const uint32_t sendErrCode = hasId ? (sendErr.find("conflict") != std::string::npos ? addr::kErrHookConflict : addr::kErrHookFailed)
+                                       : addr::kErrMissingId;
+    addr::ReportFeature("Native lines and mouth", g_speechOn,
+                        g_speechOn ? nullptr : "site-pack addresses unavailable", nullptr, 0, addr::kErrMissingId);
+    addr::ReportFeature("AI events", g_eventsOn,
+                        g_eventsOn ? nullptr : "site-pack addresses unavailable", nullptr, 0, addr::kErrMissingId);
+    addr::ReportFeature("Talk interaction observer", g_sendqOn,
+                        g_sendqOn ? nullptr : sendErr.c_str(),
+                        hasId ? &addr::g_sendPacketId : nullptr, hasId ? 1u : 0u, sendErrCode);
     g_native = g_speechOn || g_eventsOn || g_sendqOn;
     Log(L"game build %hs: native lines and mouth %ls, gestures %ls, Ctrl-menu Talk item by mouse or controller %ls",
         g_build.c_str(), g_speechOn ? L"ON" : L"off", g_eventsOn ? L"ON" : L"off", g_sendqOn ? L"ON" : L"off");
@@ -2094,7 +2111,7 @@ DWORD WINAPI Worker(LPVOID) {
     g_windowAtomic = g_window;
 
     int formatsHeight = 0;
-    DWORD lastWindowCheck = 0, lastQueueCheck = 0, lastMirror = 0;
+    DWORD lastWindowCheck = 0, lastMirror = 0;
     bool resolved = false;
     const DWORD started = GetTickCount();
     DWORD padCheckAt = 0;
@@ -2135,10 +2152,6 @@ DWORD WINAPI Worker(LPVOID) {
             Log(L"controllers: the game read the controller state %u times through Parley in 20 s", g_padCalls.load());
         }
         if (g_sendqOn) {
-            if (GetTickCount() - lastQueueCheck > 2000) {   // installs once the queue exists, then follows it
-                lastQueueCheck = GetTickCount();
-                if (const wchar_t* m = sendq::Install()) Log(L"%ls", m);
-            }
             ForwardInteractions();
         }
         HandleSpeakFile();
