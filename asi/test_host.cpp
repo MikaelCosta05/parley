@@ -9,11 +9,26 @@
 #endif
 #include <windows.h>
 #include <gdiplus.h>
+#include <xinput.h>
 #include <cstdio>
 #include <cwchar>
 
 static Gdiplus::Image* g_background = nullptr;
 static FILE* g_input = nullptr;   // host_input.txt: every key, button and wheel event that reached this window
+static WORD g_padButtons = 0;     // controller 0 as this "game" last saw it (XInputGetState, like the game)
+static int g_padStick = 0;
+
+// Like the game, polls controller 0 every frame through its XInputGetState import; logs "pad <buttons> <stick>"
+// (stick: -1, 0 or 1) whenever what it sees changes.
+static void PollPad() {
+    XINPUT_STATE st{};
+    if (XInputGetState(0, &st) != ERROR_SUCCESS) return;
+    const int stick = st.Gamepad.sThumbLY > 16000 ? 1 : (st.Gamepad.sThumbLY < -16000 ? -1 : 0);
+    if (st.Gamepad.wButtons == g_padButtons && stick == g_padStick) return;
+    g_padButtons = st.Gamepad.wButtons;
+    g_padStick = stick;
+    if (g_input) { fprintf(g_input, "pad %u %d\n", g_padButtons, g_padStick); fflush(g_input); }
+}
 
 static void Note(const char* what, unsigned value, bool down) {
     if (!g_input) return;
@@ -48,6 +63,7 @@ LRESULT CALLBACK Proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         EndPaint(h, &ps);
         return 0;
     }
+    if (m == WM_TIMER) { PollPad(); return 0; }
     if (m == WM_DESTROY) { PostQuitMessage(0); return 0; }
     return DefWindowProcW(h, m, wp, lp);
 }
@@ -80,6 +96,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int) {
     RegisterRawInputDevices(devices, 2, sizeof(RAWINPUTDEVICE));
     g_input = _wfopen(L"host_input.txt", L"w");
     if (argc > 2) LoadLibraryW(argv[2]);
+    SetTimer(h, 1, 16, nullptr);
     MSG msg;
     while (GetMessageW(&msg, nullptr, 0, 0)) {
         TranslateMessage(&msg);

@@ -1,0 +1,29 @@
+{
+  "comment": "Every id this pack ever assigned. Maintained by `cdal pack sign`.",
+  "ids": {
+    "1": {
+      "name": "AiActorComponent::vftable",
+      "kind": "vtable"
+    },
+    "2": {
+      "name": "AiActorComponent::RequestDialogue",
+      "kind": "function"
+    },
+    "3": {
+      "name": "AiActorComponent::EnqueueEvent",
+      "kind": "function"
+    },
+    "4": {
+      "name": "AiEvent::Construct",
+      "kind": "function"
+    },
+    "5": {
+      "name": "AiEvent::Tail",
+      "kind": "function"
+    },
+    "6": {
+      "name": "SendQueue::Push",
+      "kind": "function"
+    }
+  }
+}

@@ -5,8 +5,9 @@ For contributors. Parley has two halves:
 - **Parley.asi** (`asi/`, C++): the dialogue window and Parley's prompt (Direct2D, a layered window owned by the game
   window), keyboard and mouse capture, voice playback, and the features that call into the game (send-queue observer
   for the Talk option, native lines, AI events, lip-movement carriers through the game's Wwise exports).
-- **The engine** (`bsx/parley/main.lua`, BSX script): packs, conversation logic, conditions and variables, the
-  world queries (which NPC is near or targeted).
+- **The engine** (`bsx/parley/main.lua` and its modules in `bsx/parley/lib/`: data tables, the pack check, the API;
+  BSX reads at most 64 KiB per file and refuses pattern calls on more than 4 KiB): packs, conversation logic,
+  conditions and variables, the world queries (which NPC is near or targeted).
 
 A BSX script can only read and write its own `data\` folder, so the two talk through small files in
 `bin64\BSX\scripts\parley\data\`. That folder has a 4 MiB quota for all its files: only small command files go
@@ -17,16 +18,19 @@ there. Parley.asi's log is `bin64\Parley\Parley.log`; the engine logs to the BSX
 | File | Direction | Format |
 |---|---|---|
 | `screen.txt` | engine -> ASI | `key=value` lines, see below |
-| `choice.txt` (via `choice.tmp`) | ASI -> engine | `id=<screen id>` `option=<1..n; 0 = left with Esc>` |
+| `choice.txt` (via `choice.txt.tmp`) | ASI -> engine | `id=<screen id>` `option=<1..n; 0 = left with Esc>` |
 | `prompt_pos.txt` | engine -> ASI | `x,y,visible` (screen fractions 0..1) where Parley's prompt is pinned |
-| `talk_key.txt` | ASI -> engine | the swallowed key letter: a talk key was pressed (`talk_armed`, or the prompt) |
+| `talk_key.txt` | ASI -> engine | the swallowed key letter (or `controller`): a talk key was pressed (`talk_armed`, or the prompt) |
 | `interaction.txt` | ASI -> engine | `<interaction key> <target key>` per line, seen in the game's send queue |
 | `speak.txt` | engine -> ASI | `actor_hex type param`: a native line |
 | `ai_event.txt` | engine -> ASI | `actor_hex hash [delay]`: an AI event (gesture, stance) |
 | `voice.txt` | engine -> ASI | line 1 `actor_hex types volume [x y z]`, line 2 `<pack>/<file>` |
 | `reload.txt` | ASI -> engine | the pack mirror changed: reload packs |
-| `asi_status.txt` | ASI -> engine | `version=`, `game_build=`, `native=1/0`, `prompt_key=` (written at start) |
+| `asi_status.txt` | ASI -> engine | `version=`, `game_build=`, `native=1/0` (any game feature on), `speech=`, `events=`, `prompt_key=`, `language=`, `voice_language=`, `debug_open_vk=`, `debug_inspect_vk=` (0 = off); deleted at start, written once the game addresses are resolved |
 | `packs\<pack>\dialogue.json` + `mirror.txt` | ASI -> engine | compact copy of `bin64\Parley\packs\<pack>\dialogue.json` |
+| `packs\<pack>\voices.txt` | ASI -> engine | voice files of the pack the ASI cannot play: `missing <file>` / `bad <file>: <why>` (absent if none) |
+| `packs\<pack>\report.txt` | engine -> ASI | the pack report; the ASI copies it to `bin64\Parley\packs\<pack>\report.txt` |
+| `notice.txt` | engine -> ASI | a message for pack authors (line 1), shown at the top of the screen for 4 s; a `copy=<text>` line also puts that text on the clipboard |
 | `open.txt`, `gesture.txt` | author -> engine | test triggers |
 | `inspect.txt` -> `inspected.txt` | author <-> engine | inspect mode: names of targeted NPCs |
 | `test_mode.txt` -> `state.json` | tests <-> engine | engine state for automated tests |
@@ -36,12 +40,23 @@ there. Parley.asi's log is `bin64\Parley\Parley.log`; the engine logs to the BSX
 and uses only the action), `prompt_name`, `talk_armed` (0/1: a pack NPC with the Talk option is in range, so the ASI
 swallows the CtrlMenuTalk/QuickTalk keys and writes `talk_key.txt`).
 
-## Game build
+## Game addresses
 
-Parley.asi reads the game executable's version. On any build other than **1.0.0.3850** it installs nothing that
-depends on game addresses (send-queue observer, native lines, AI events, carriers), writes `native=0`, still reads
-and deletes `speak.txt`/`ai_event.txt` (so the engine never waits on them), and plays voice files without carriers.
+Parley.asi resolves the game addresses it needs once the main game window exists (`asi/game_addresses.h`): through
+`cdal.dll` (CDAL's own id 336 for `ClientRequest::Framework`, and Parley's site pack `bin64\CDAL\packs\parley\`,
+made from `asi\cdal_pack\pack.json`), or, without them, the addresses known for game build 1.0.0.3850 on that build.
+Three features are switched separately: `speech` (native lines and lip-movement carriers), `events` (AI events) and the
+send-queue observer (the Talk option chosen with the mouse or a controller; it needs the queue's push function
+verified, since its code pins down the offsets the observer reads). A feature that is off still reads and deletes
+its files (`speak.txt`, `ai_event.txt`), so the engine never waits on them, and voice files play without carriers.
 The engine stops writing those two files when it sees `native=0`.
+
+## Controllers
+
+Parley.asi points the game's `XInputGetState` import at its own function. While the dialogue is open it turns the
+controller into dialogue keys (`WM_PARLEY_KEY`) and hands the game a neutral state; buttons pressed during the
+dialogue stay hidden from the game until released. In test mode the state of controller 0 comes from
+`data\test_pad.txt` (`<buttons hex> <left stick y>`).
 
 ## Talk option
 

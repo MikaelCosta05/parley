@@ -1,0 +1,36 @@
+{
+  "reference": "1.0.0.3850",
+  "sites": {
+    "2": {
+      "function_offset": 0,
+      "size": 185,
+      "masked_sha256": "ae92e220f3a7023b001b66cab67cc52272d61fa95e3c1673246eb679e84ca015",
+      "parts": 1,
+      "check": "slot"
+    },
+    "3": {
+      "function_offset": 0,
+      "size": 363,
+      "masked_sha256": "109b94807fd0dddbc574858a978f75596c5400bfdc9ee3bda72bb113a42ec30d",
+      "parts": 1
+    },
+    "4": {
+      "function_offset": 0,
+      "size": 296,
+      "masked_sha256": "783fb210e21dc09f138c3a4e04e94d9b162f5ef44384fdbdec905f98cc1187a4",
+      "parts": 1
+    },
+    "5": {
+      "function_offset": 0,
+      "size": 210,
+      "masked_sha256": "c1d2384eb12318916a4241f3fa9270443cd50dddf9b82b7ad5b704e64a80296e",
+      "parts": 1
+    },
+    "6": {
+      "function_offset": 0,
+      "size": 176,
+      "masked_sha256": "eec74a2167d0e7f049a592ee4b1d31af22cf7b6bc115503aa0062abd7f84657c",
+      "parts": 1
+    }
+  }
+}

@@ -1,0 +1,81 @@
+{
+  "pack": "parley",
+  "symbols": [
+    {
+      "id": 1,
+      "name": "AiActorComponent::vftable",
+      "kind": "vtable",
+      "signatures": [
+        {
+          "pattern": "rtti .?AVClientAiActorComponent@pa@@",
+          "ops": [],
+          "source": "cdal pack sign, 1.0.0.3850"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "name": "AiActorComponent::RequestDialogue",
+      "kind": "function",
+      "signatures": [
+        {
+          "pattern": "rtti .?AVClientAiActorComponent@pa@@",
+          "ops": [
+            "ptr 0x2f0"
+          ],
+          "source": "cdal pack sign, 1.0.0.3850"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "name": "AiActorComponent::EnqueueEvent",
+      "kind": "function",
+      "signatures": [
+        {
+          "pattern": "48 89 5C 24 ?? 48 89 6C 24 ?? 48 89 74 24 ?? 48 89 7C 24 ?? 41 56 48 81 EC ?? ?? ?? ?? 49 8B F9",
+          "ops": [],
+          "source": "cdal pack sign, 1.0.0.3850"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "name": "AiEvent::Construct",
+      "kind": "function",
+      "signatures": [
+        {
+          "pattern": "40 53 48 83 EC ?? C7 01 FF FF 00 00",
+          "ops": [],
+          "source": "cdal pack sign, 1.0.0.3850"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "name": "AiEvent::Tail",
+      "kind": "function",
+      "signatures": [
+        {
+          "pattern": "40 53 48 83 EC ?? 8B D9 B9 9C 00 00 00",
+          "ops": [],
+          "source": "cdal pack sign, 1.0.0.3850"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "name": "SendQueue::Push",
+      "kind": "function",
+      "signatures": [
+        {
+          "pattern": "E8 ?? ?? ?? ?? 41 89 36 49 8B C6 48 8B 5C 24",
+          "ops": [
+            "rip 1 5"
+          ],
+          "source": "cdal pack sign, 1.0.0.3850"
+        }
+      ]
+    }
+  ]
+}

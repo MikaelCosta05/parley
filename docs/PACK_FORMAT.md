@@ -7,15 +7,17 @@ next. It is a folder with a `dialogue.json` file and, if you want, voice files (
 - [A minimal example](#a-minimal-example)
 - [Field reference](#field-reference): [pack](#pack-top-level), [node](#node), [option](#option), [variant](#variant)
 - [How a conversation flows](#how-a-conversation-flows)
+- [Several packs on one NPC: topics](#several-packs-on-one-npc-topics)
+- [Languages](#languages)
 - [Variants and automatic variables](#variants-and-automatic-variables)
 - [Voice files and mouth movement](#voice-files-and-mouth-movement)
 - [Native lines](#native-lines)
 - [Gestures and stance](#gestures-and-stance)
 - [Conditions, actions and per-save variables](#conditions-actions-and-per-save-variables)
 - [Loose lines](#loose-lines)
-- [For BSX scripts: bus events](#for-bsx-scripts-bus-events)
+- [For BSX scripts: events and the API](#for-bsx-scripts-events-and-the-api)
 - [How a conversation opens and closes](#how-a-conversation-opens-and-closes)
-- [Testing a pack](#testing-a-pack)
+- [Testing a pack](#testing-a-pack) and [the pack report](#the-pack-report)
 - [Appendix A: dialogue types](#appendix-a-dialogue-types)
 - [Appendix B: AI events](#appendix-b-ai-events)
 
@@ -121,14 +123,16 @@ A fuller example, with a voice file, a gesture, a condition and an action:
 | Field | Default | What it does |
 |---|---|---|
 | `format` | `1` | Format version. Always `1` for now. |
-| `npcs` | required | Internal names of the NPCs that use this pack: the `string_key` of the game's `characterinfo` table, for example `"NHW_Beggar_3773"`. An NPC should be in only one pack; if two packs list the same NPC, only one of them is used. |
-| `display_name` | see text | Name shown in the dialogue window and in Parley's prompt. Without it, the window shows the pack folder name and the prompt shows the NPC's internal name. |
-| `title` | none | Small lines shown above the name (region and place), separated by `\|` or as a list: `"Hernand\|The Old Mill"` or `["Hernand", "The Old Mill"]`. |
-| `nodes` | required | The nodes (what the NPC says), by name. See [Node](#node). |
-| `entry` | start at `start` | Rules to pick the first node: a list of `{ "if": condition, "goto": node }`. The first rule whose `if` passes wins; if none passes, the conversation starts at `start`. |
+| `npcs` | required | Internal names of the NPCs that use this pack: the `string_key` of the game's `characterinfo` table, for example `"NHW_Beggar_3773"`. Several packs can list the same NPC: see [Several packs on one NPC](#several-packs-on-one-npc-topics). |
+| `display_name` | see text | Name shown in the dialogue window and in Parley's prompt. Without it, the window shows the pack folder name and the prompt shows the NPC's internal name. May be a [language table](#languages). |
+| `title` | none | Small lines shown above the name (region and place), separated by `\|` or as a list: `"Hernand\|The Old Mill"` or `["Hernand", "The Old Mill"]`. May be a [language table](#languages). |
+| `nodes` | required | The nodes (what the NPC says), by name. See [Node](#node). An add-on pack may have only the nodes its topics lead to. |
+| `entry` | start at `start` | Rules to pick the first node: a list of `{ "if": condition, "goto": node }`. The first rule whose `if` passes wins; if none passes, the conversation starts at `start`. With several packs on one NPC, the rules of all of them are tried (see [topics](#several-packs-on-one-npc-topics)). |
+| `topics` | none | Options this pack adds to the NPC's hub (the main menu of the conversation), also when another pack owns the conversation. See [Several packs on one NPC](#several-packs-on-one-npc-topics). |
+| `priority` | `0` | Which pack owns an NPC's conversation when several packs with a `start` node list it (the higher wins), and the order of topics and `entry` rules. |
 | `ctrl_menu` | `true` | The NPC has the "Talk" item from the pack's data mod (Ctrl menu and the game's quick prompt). `false` makes Parley ignore the item for these NPCs; use it when the NPCs do not get the item. See [How a conversation opens](#how-a-conversation-opens-and-closes). |
-| `prompt` | see text | Parley's own on-screen prompt, shown when the player targets the NPC, or faces it (within 50°), within 4 m. `false` turns it off; a text sets the action shown (`"Talk"`, `"Ask about work"`). The key shown is always the player's `PromptTalk` key from `Parley.ini`; the form `"F\|Talk"` is accepted, and the part before `\|` is replaced by that key. Default: off when the NPC has the "Talk" item (`ctrl_menu` is not `false`), `"Talk"` otherwise. |
-| `exit_text` | `"Goodbye."` | Text of the exit option Parley adds when none of a node's options pass their conditions. |
+| `prompt` | see text | Parley's own on-screen prompt, shown when the player targets the NPC, or faces it (within 50°), within 4 m. `false` turns it off; a text sets the action shown (`"Talk"`, `"Ask about work"`). The key shown is always the player's `PromptTalk` key from `Parley.ini`; the form `"F\|Talk"` is accepted, and the part before `\|` is replaced by that key. Default: off when the NPC has the "Talk" item (`ctrl_menu` is not `false`), "Talk" in the game's language otherwise. The action text may be a [language table](#languages). |
+| `exit_text` | "Goodbye." in the game's language | Text of the exit option Parley adds when none of a node's options pass their conditions. May be a [language table](#languages). |
 | `stance` | `"talk"` | Gesture sent when the conversation opens. With `"talk"` the NPC stops and keeps talking (feet, head, arms) until the conversation closes, when Parley sends `"stop"` and she returns to her routine. Any gesture or AI event name is accepted; `false` turns it off. See [Gestures and stance](#gestures-and-stance). |
 | `volume` | `1` | Volume of the voice files, `0` to `1` or more (16-bit WAV only). A node's `volume` overrides it. |
 | `mouth` | `"auto"` | Mouth movement for the voice files: `"auto"`, a list of dialogue types, or `false`. See [Voice files and mouth movement](#voice-files-and-mouth-movement). `false` here turns the mouth off for the whole pack. |
@@ -141,8 +145,9 @@ A node is one thing the NPC says, plus the answers the player can pick.
 
 | Field | What it does |
 |---|---|
-| `text` | What the NPC says, shown as the line in the dialogue window. May be empty. |
-| `voice` | A voice file, relative to the pack folder (`"voice/hello.wav"`), played when the node is shown. The NPC's mouth moves with it. With `voice`, `native_line` is ignored. |
+| `text` | What the NPC says, shown as the line in the dialogue window. May be empty, or a [language table](#languages). |
+| `voice` | A voice file, relative to the pack folder (`"voice/hello.wav"`), played when the node is shown. The NPC's mouth moves with it. With `voice`, `native_line` is ignored. May be a [language table](#languages) (picked by the voice language). |
+| `hub` | `true` marks the node where the [topics](#several-packs-on-one-npc-topics) of all packs appear. Without any `hub` node, the hub is the node the main pack's own `entry` rules (or `start`) open with. |
 | `volume` | Volume of this node's voice (overrides the pack's). |
 | `mouth` | Mouth movement for this node's voice (overrides the pack's, except that `false` on the pack always wins). `false` = voice without mouth movement. |
 | `native_line` | A dialogue type of the game (name or number, [Appendix A](#appendix-a-dialogue-types)): the NPC says one of her own recorded lines of that type, with the game's voice, subtitle and lip sync. See [Native lines](#native-lines). |
@@ -155,11 +160,14 @@ A node is one thing the NPC says, plus the answers the player can pick.
 
 | Field | What it does |
 |---|---|
-| `text` | The answer shown in the list. |
+| `text` | The answer shown in the list. May be a [language table](#languages). |
 | `if` | Condition for the option to appear. |
 | `do` | Actions run when the player picks it. They run before the next node is shown, so that node's conditions already see the new values. |
-| `goto` | Node shown next. |
+| `goto` | Node shown next: a node of this pack, `"@hub"` (back to the hub), `"@back"` (back to the previous node) or `"other_pack:node"` (a node of another pack). |
 | `end` | `true` ends the conversation. An option without `goto` also ends it. |
+
+`{ "topics": true }` in a hub node's `options` is not an option: it marks where the topics of all packs go in the
+list (see [topics](#several-packs-on-one-npc-topics)).
 
 ### Variant
 
@@ -178,9 +186,82 @@ that variant is picked.
 3. **Going back to a node that is already on the current path** (the previous node, or any node above it), as with a
    "Never mind" option that returns to `start`, only shows the same text and options again: no voice, no gesture, no
    `do`, and the same variant as before.
-4. Picking an option runs its `do`, sends the [`parley.choice`](#for-bsx-scripts-bus-events) event, and then goes to
+4. Picking an option runs its `do`, sends the [`parley.choice`](#for-bsx-scripts-events-and-the-api) event, and then goes to
    its `goto` or ends the conversation.
 5. Every new conversation starts with a fresh path.
+
+`"@back"` goes to the previous node on the path (to the hub if there is none) and `"@hub"` to the hub; both are
+"going back", so they only show the node again.
+
+## Several packs on one NPC: topics
+
+Any number of packs can list the same NPC, so different mods can each add their own subjects to her, as in Skyrim.
+
+- **The main pack** of an NPC is the pack that owns her conversation: among the packs that list her and have a `start`
+  node, the one with the highest `priority` (ties: the pack folder name that sorts first). Its `display_name`,
+  `title`, `stance`, `prompt`, `exit_text` and loose lines are used.
+- **An add-on pack** is a pack without a `start` node. It adds `topics` (and, optionally, `entry` rules) to the NPCs it
+  lists and holds the nodes its topics lead to. A pack with a `start` node that loses the main role works as an
+  add-on too: its `topics` and `entry` rules still count.
+- **An NPC with only add-on packs** gets a plain hub: no line, the topics of all her packs, and the exit option. The
+  window shows the first `display_name` found among her packs (highest `priority` first).
+
+**Topics** are options, with the same fields (`text`, `if`, `do`, `goto`, `end`), plus an optional `npcs` list that
+limits the topic to some of the pack's NPCs. They appear in the **hub**, the main menu of the conversation:
+
+- the main pack's nodes marked `"hub": true` (or, without one, the node the main pack's own `entry` rules or
+  `start` open with);
+- in the hub's option list, where the `{ "topics": true }` marker is; without the marker, before the first option
+  that ends the conversation; without such an option, at the end;
+- ordered by pack `priority` (highest first), then pack folder name, then their order in `topics`; topics whose `if`
+  fails are hidden.
+
+A topic's `goto` names a node of its own pack. From there the conversation goes on in that pack (its nodes, voices
+and variables), and `"@hub"` brings it back to the main menu:
+
+```json
+{
+  "format": 1,
+  "npcs": ["NHW_Unique_Wisdom_Witch_Store"],
+  "topics": [
+    { "text": "Have you heard about the missing caravan?", "if": "!asked", "do": "asked=1", "goto": "caravan" }
+  ],
+  "nodes": {
+    "caravan": {
+      "text": "Only rumours. Ask at the inn in Hernand.",
+      "options": [ { "text": "I'll do that.", "goto": "@hub" } ]
+    }
+  }
+}
+```
+
+**Entry rules** of all the NPC's packs are tried when the conversation opens: by pack `priority` (highest first; on
+the same priority the main pack first, then the others by folder name), each pack's rules in order. The first rule
+whose `if` passes picks the first node (a node of that rule's pack). An add-on can so greet the player with a line of
+its own while a quest of its own is running. Give an add-on's entry rules an `if`: one without it always wins.
+
+## Languages
+
+Every text the player reads can have versions in several languages: instead of a string, give an object whose keys
+are language codes.
+
+```json
+"start": {
+  "text": { "en": "Need something?", "pt-BR": "Precisa de algo?", "es": "¿Necesitas algo?" },
+  "voice": { "en": "voice/en/start.wav", "pt-BR": "voice/pt/start.wav" },
+  "options": [ { "text": { "en": "Goodbye.", "pt-BR": "Até logo." }, "end": true } ]
+}
+```
+
+- This works for `text` (node, variant, option, topic), `display_name`, `title`, `exit_text` and `prompt`, and for
+  `voice`, which follows the game's **voice** language instead of its text language.
+- Parley picks the code that matches the language exactly (case does not matter); then one with the same base
+  language (`pt` for `pt-BR`, and the other way round); then `en`; then the first code in alphabetical order.
+- Codes: `en`, `pt-BR`, `pt-PT`, `es`, `es-419`, `fr`, `de`, `it`, `pl`, `ru`, `tr`, `ja`, `ko`, `zh-CN`, `zh-TW`,
+  `th`, `ar` (and any other code you like: Parley just compares them).
+- Parley learns the game's text language from Steam's setting for the game and the voice language from the game's
+  options; players can set both in `Parley.ini` (`[Language]` `Text=` and `Voice=`, `auto` by default).
+- Plain strings keep working: a pack in one language needs no change.
 
 ## Variants and automatic variables
 
@@ -208,8 +289,8 @@ its own. If no variant passes, the node is used as it is.
 | Variable | Value |
 |---|---|
 | `_hour` | Hour of the day in the game (0 to 23). |
-| `_hours_since` | Game hours since the last conversation with this pack ended (`99999` if there was none). |
-| `_talks` | How many conversations with this pack have ended in this save (`0` during the first one). |
+| `_hours_since` | Game hours since the last conversation with this pack's NPCs ended (`99999` if there was none). |
+| `_talks` | How many conversations with this pack's NPCs have ended in this save (`0` during the first one). |
 
 ## Voice files and mouth movement
 
@@ -267,9 +348,11 @@ A node with `native_line` makes the NPC say one of the game's own recorded lines
   goes back to the node, or when the native features are off. Keep `text` close to what the line says.
 - With `voice` on the same node, `native_line` is ignored.
 
-Native lines, gestures and mouth movement depend on game addresses that `Parley.asi` knows for game build
-**1.0.0.3850**. On another build it turns them off and says so in `Parley.log`; the dialogue window, Parley's own
-prompt and voice files keep working, and nodes with `native_line` show their `text` instead.
+Native lines, gestures, mouth movement and the "Talk" item chosen with the mouse or a controller call into the game
+itself. `Parley.asi` finds those places through CDAL (which BSX already needs): CDAL's own address database, plus
+Parley's site pack in `bin64\CDAL\packs\parley\`. After a game update they come back once Parley's site pack (a data
+file, not a new `Parley.asi`) is updated for the new game version; gestures usually keep working even before that. Whatever cannot be placed is turned off and listed in `Parley.log`; the dialogue window, Parley's own
+prompt, the Talk keys and voice files always work, and nodes with `native_line` show their `text` instead.
 
 ## Gestures and stance
 
@@ -337,14 +420,19 @@ Fields: `if`, `voice`, `volume`, `mouth`, `do`.
 - `after_combat` is said when a fight ends with the NPC within 8 m.
 - Loose lines are at least 20 seconds apart and never play during a conversation.
 
-## For BSX scripts: bus events
+## For BSX scripts: events and the API
 
-Parley announces conversations on the BSX bus, so other BSX scripts can react to them:
+Other BSX scripts (`lua_api` 4 or later) can follow Parley's conversations through bus events and drive them through
+Parley's API, so a quest or companion mod can use Parley as its dialogue system.
+
+**Events** (`bsx.bus.on`):
 
 | Event | Data | When |
 |---|---|---|
-| `parley.choice` | `{pack, npc, node, option, text, goto}` | Every answer the player picks. `node` is the node the answer belongs to, `option` its number (1, 2, ...), `text` its text and `goto` its `goto` field (`nil` if it has none). |
-| `parley.end` | `{pack, npc, reason}` | The conversation closed. `reason`: `"end"` (an option ended it), `"exit"` (the player pressed Esc), `"too_far"` (the player walked away), `"cutscene"` (a cutscene started or the world is loading), `"load"` (a save was loaded or the game went back to the title screen), `"error"` (a `goto` named a node that does not exist). |
+| `parley.started` | `{pack, npc, node}` | A conversation opened. `pack` is the main pack (`nil` for an NPC with only add-on packs), `node` the first node. |
+| `parley.node` | `{pack, main_pack, npc, node}` | A node was shown. `pack` is the node's own pack. |
+| `parley.choice` | `{pack, main_pack, npc, node, option, text, goto}` | Every answer the player picks. `pack` and `node` are the pack and node the answer belongs to, `option` its number in the list (1, 2, ...), `text` its text and `goto` its `goto` field (`nil` if it has none). |
+| `parley.end` | `{pack, npc, reason}` | The conversation closed. `pack` is the main pack (`nil` with only add-on packs). `reason`: `"end"` (an option ended it), `"exit"` (the player pressed Esc), `"too_far"` (the player walked away), `"cutscene"` (a cutscene started or the world is loading), `"load"` (a save was loaded or the game went back to the title screen), `"api"` (a script closed it), `"error"` (a `goto` named a node that does not exist). |
 
 `npc` is the NPC's internal name. `goto` is a Lua keyword, so read it as `e["goto"]`:
 
@@ -356,8 +444,23 @@ bsx.bus.on("parley.choice", function(e)
 end)
 ```
 
-Save variables belong to Parley's own BSX script: other scripts cannot read them with `bsx.save.get`. Use the events
-instead.
+**API** (`bsx.bus.call(name, data)`, which returns a table with `ok` and, when `ok` is `false`, `reason`):
+
+| Call | Data | What it does |
+|---|---|---|
+| `parley.api.status` | none | Returns `{ok, version, open, npc, pack, node, node_pack}` (`open` is `false` and the rest `nil` with no conversation). |
+| `parley.api.open` | `{npc, node}`, both optional | Opens a conversation with `npc` (internal name; default: the nearest NPC that has a pack) if she is within 10 m and no conversation is open. `node` (`"node"` of her main pack, or `"pack:node"`) replaces the `entry` rules. |
+| `parley.api.goto` | `{node}` | Shows `node` (`"node"` of the main pack, `"pack:node"`, `"@hub"` or `"@back"`) in the open conversation. |
+| `parley.api.close` | none | Closes the open conversation (reason `"api"`). |
+| `parley.api.get` | `{pack, var}` | Returns `{ok, value}`: the pack's per-save variable (`0` if never set). |
+| `parley.api.set` | `{pack, var, value}` | Sets the pack's per-save variable to a number or a text (names as in [conditions](#conditions-actions-and-per-save-variables); names starting with `_` are refused). |
+
+```lua
+-- A quest script lets the player ask Mira about the caravan once the quest has started.
+bsx.bus.call("parley.api.set", {pack = "caravan_quest", var = "stage", value = 2})
+```
+
+Save variables belong to Parley's own BSX script: read and change them through the API, not with `bsx.save`.
 
 ## How a conversation opens and closes
 
@@ -368,7 +471,9 @@ There are three ways to open a conversation with a pack NPC:
 2. **The game's quick prompt.** Without Ctrl, the game shows the same item as a quick prompt near the NPC
    (`[T] Talk`).
 3. **Parley's own prompt**, for NPCs without the item (`"ctrl_menu": false`): the NPC's name and `[F] Talk`, pinned
-   to her when the player targets her, or faces her, within 4 m. Change its text with `prompt`.
+   to the NPC at chest height when the player targets or faces the NPC within 4 m. Change its text with `prompt`.
+   (Pinning needs BSX to read the camera; where it cannot, as on game build 1.0.0.3850, the prompt is drawn at the
+   bottom of the screen.)
 
 The keys are set in `bin64\Parley\Parley.ini`:
 
@@ -387,15 +492,31 @@ Inside the dialogue window:
 
 - **Up/Down** or **W/S** select an answer; **Enter**, **E**, **F** or **Space** confirm; **Esc** leaves.
 - Mouse: moving over an answer selects it, left click confirms, the wheel moves the selection and right click leaves.
-- While the window is open, other keys and the mouse do not reach the game (Alt, Tab, Shift, the Windows key,
-  Print Screen and F12 still work).
+- Controller (Xbox controllers, and the others Steam Input presents as one): **D-pad** or **left stick** select,
+  **A** confirms, **B** leaves. With a controller the conversation opens from the game's own "Talk" item; for NPCs
+  without it, set `PromptButton` in `Parley.ini` (`[Gamepad]`) to open Parley's prompt. PlayStation controllers read
+  directly by the game (its own DualSense support, with Steam Input off) are not seen by Parley.
+- While the window is open, other keys, the mouse and the controller do not reach the game (Alt, Tab, Shift, the
+  Windows key, Print Screen and F12 still work).
 
 The conversation closes when the player picks an option that ends it or presses Esc, when the player stays more than
 10 m away from the NPC for 2 seconds, when a cutscene starts or the world loads, and when a save is loaded.
 
 ## Testing a pack
 
-Two trigger files let you test without hunting for the NPC's prompt. Create them in
+**Keys for pack authors.** In `bin64\Parley\Parley.ini`, under `[Debug]`, set two keys you do not use in the game
+(`F1` to `F12`, a letter or a digit; empty = off, the default):
+
+```ini
+[Debug]
+OpenKey=F9      ; opens the conversation with the nearest NPC that has a pack (within 10 m)
+InspectKey=F10  ; shows the internal name of the NPC you aim at (or face within 6 m) and copies it to the clipboard
+```
+
+Both show a short message at the top of the screen. `InspectKey` also says which packs the NPC already has; paste
+the name into `npcs`. The settings are read when the game starts.
+
+Two trigger files do the same without keys. Create them in
 `bin64\BSX\scripts\parley\data\`; Parley checks for them once a second and deletes them.
 
 - **`open.txt`** (empty): opens the conversation with the nearest pack NPC within 10 m. Useful to check texts,
@@ -409,12 +530,21 @@ To check a native line type quickly, put it on the `start` node and use `open.tx
 you aim at (or, if nothing is targeted, the nearest one you face within 6 m) is written to **`inspected.txt`** there (`character_name`, a tab, and its key; newest last) and to the BSX
 log. Copy the name into `npcs`, then delete `inspect.txt`.
 
-If something does not work, look at:
+### The pack report
 
-- the BSX log: Parley's lines start with `parley:` (packs loaded, invalid JSON, invalid conditions or actions,
-  unknown gestures or dialogue types, missing nodes);
-- `bin64\Parley\Parley.log`, written by `Parley.asi` when `Log=1` in `Parley.ini` (pack copies, voice files not
-  found or not playable, the game build check).
+Every time the game loads a pack (at start, and a few seconds after you save `dialogue.json`), Parley checks it and
+writes **`report.txt`** next to your `dialogue.json` (`bin64\Parley\packs\<pack>\report.txt`). Read it after each
+change. It lists:
+
+- **errors**, which keep the pack from loading: invalid JSON, a missing `npcs` or `nodes`;
+- **warnings**: a field Parley does not know (usually a typo, with a suggestion), a `goto` or `entry` rule naming a
+  node that does not exist, a node no option or rule leads to, a condition or action that cannot be read, an unknown
+  gesture or dialogue type, a voice file that is missing or not a playable WAV, a text that is neither a string nor
+  a language table, a pack too big for the engine, an NPC claimed by two main packs;
+- a summary: the NPCs, the nodes, the topics and which packs share each NPC.
+
+The same lines go to the BSX log (they start with `parley:`). `bin64\Parley\Parley.log`, written by `Parley.asi` when
+`Log=1` in `Parley.ini`, has the rest: pack copies, voices played, and which game features are on.
 
 ## Appendix A: dialogue types
 

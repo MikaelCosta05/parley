@@ -1,5 +1,46 @@
 # Changelog
 
+## 0.6.0
+
+For pack authors (all additions; packs made for 0.5 keep working):
+
+- **Several packs on one NPC.** The pack with a `start` node and the highest `priority` owns the conversation; every
+  other pack can add **topics** to its main menu (the `hub`), with nodes of their own. `"@hub"` and `"@back"` go back
+  to the main menu and to the previous node; `"pack:node"` jumps into another pack. Entry rules of every pack of the
+  NPC are tried, so an add-on can open with a line of its own while its quest runs.
+- **Languages.** Any text, and `voice`, can be an object with one version per language. Parley follows the game's
+  text language (from Steam) and voice language (from the game's options); `Parley.ini` `[Language]` overrides them.
+  Parley's own texts (the "Talk" of its prompt, the "Goodbye." exit option) come in the game's 15 languages.
+- **Pack report.** Every load writes `report.txt` next to the pack's `dialogue.json`: unknown fields (with a
+  suggestion), broken `goto`s and entry rules, nodes nothing leads to, unreadable conditions and actions, unknown
+  gestures and dialogue types, missing or unplayable voice files, and which packs share each NPC.
+- **API for other BSX scripts** (`parley.api.status`, `.open`, `.goto`, `.close`, `.get`, `.set`) and new events
+  `parley.started` and `parley.node`; `parley.choice` also gives `main_pack`.
+- **Pack editor** (`editor/`, a web page that runs offline): conversation graph, NPC search by in-game name, voices
+  converted from any audio file, the same checks as the pack report, a preview that plays the conversation as the
+  engine does, and export of the finished mod (pack folder and data mod) as one zip.
+- **Keys for pack authors** (`Parley.ini` `[Debug]` `OpenKey`, `InspectKey`): open the nearest pack NPC's
+  conversation, or show and copy the aimed NPC's internal name, with a message on screen.
+- Engine tests outside the game: `tests/engine/` (Lua 5.4+), with BSX's file-size and pattern limits.
+
+Fixes:
+
+- Lighter on the game (reports of stutters): away from NPCs with a pack, Parley's window filter hands every
+  message straight to the game without reading any input (fast mice send thousands of messages a second), and the
+  Talk-option observer reads the game's queue without system calls while the game holds its lock.
+- Parley's own prompt is pinned at the NPC's chest instead of around the knees (where BSX can read the camera).
+- A very long condition or action in a pack is reported as unreadable instead of being able to stop the engine;
+  the engine is split into modules (`bsx/parley/lib/`), since BSX reads at most 64 KiB per file.
+
+For players:
+
+- **Controllers**: D-pad or left stick to choose, A to confirm, B to leave; the controller no longer moves the
+  character or the camera while the dialogue is open (Xbox controllers, and others through Steam Input).
+  `[Gamepad] PromptButton` opens Parley's own prompt from the controller.
+- **Game updates**: the game features (lip movement, native lines, gestures, the Talk option chosen with the mouse
+  or a controller) are found through CDAL instead of being tied to one game build, and each one is switched off on
+  its own when it cannot be placed.
+
 ## 0.5.2
 
 - Parley.asi no longer uses system-wide keyboard and mouse hooks. It reads keys and mouse inside the game's own

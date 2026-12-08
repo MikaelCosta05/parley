@@ -27,7 +27,7 @@ del /q build\parley.obj 2>nul
 echo built build\Parley.asi
 if /i not "%~1"=="test" exit /b 0
 cl /nologo /std:c++17 /O2 /MT /EHsc /W3 /utf-8 /DUNICODE /D_UNICODE /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS /Fobuild\ test_host.cpp ^
-   /Febuild\test_host.exe /link /SUBSYSTEM:WINDOWS gdiplus.lib shell32.lib gdi32.lib user32.lib || exit /b 1
+   /Febuild\test_host.exe /link /SUBSYSTEM:WINDOWS gdiplus.lib shell32.lib gdi32.lib user32.lib xinput.lib || exit /b 1
 del /q build\test_host.obj 2>nul
 echo built build\test_host.exe
 exit /b 0

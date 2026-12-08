@@ -26,6 +26,7 @@
 #define UNICODE
 #endif
 #include <windows.h>
+#include <xinput.h>
 #include <d2d1.h>
 #include <dwrite.h>
 #include <algorithm>
@@ -46,8 +47,7 @@
 
 namespace {
 
-const char* const kVersion = "0.5.2";
-const char* const kSupportedGameBuild = "1.0.0.3850";   // native features are tied to this CrimsonDesert.exe
+const char* const kVersion = "0.6.0";
 const wchar_t* const kWindowClass = L"ParleyDialogueWindow";
 const DWORD kLogLimit = 1024 * 1024;
 
@@ -66,9 +66,24 @@ const char kDefaultIni[] =
     "[Audio]\r\n"
     "; Volume of pack voice files (1.0 = as recorded).\r\n"
     "VoiceVolume=1.0\r\n"
+    "[Language]\r\n"
+    "; Language of pack texts and voices: auto (the game's text language from Steam, and the game's voice language) or\r\n"
+    "; a code such as en, pt-BR, es, fr, de, ja, ko, zh-CN.\r\n"
+    "Text=auto\r\n"
+    "Voice=auto\r\n"
+    "[Gamepad]\r\n"
+    "; 1 = controllers (XInput: Xbox controllers, and others through Steam Input) answer in the dialogue window.\r\n"
+    "Enabled=1\r\n"
+    "; Controller button that opens Parley's own prompt (NPCs without the Ctrl-menu item): A, B, X, Y, LB, RB, LS, RS or\r\n"
+    "; none.\r\n"
+    "PromptButton=none\r\n"
     "[Debug]\r\n"
     "; 1 = write bin64\\Parley\\Parley.log (rotated at 1 MiB).\r\n"
-    "Log=1\r\n";
+    "Log=1\r\n"
+    "; For pack authors (empty = off; F1-F12, a letter or a digit). OpenKey opens the conversation with the nearest NPC\r\n"
+    "; that has a pack; InspectKey shows the internal name of the NPC you aim at and copies it to the clipboard.\r\n"
+    "OpenKey=\r\n"
+    "InspectKey=\r\n";
 
 struct Screen {
     long long id = -1;
@@ -84,6 +99,10 @@ struct Config {   // Parley.ini; read once at start, before the game window is s
     unsigned keyCtrlMenu = 'G', keyQuick = 'T', keyPrompt = 'F';   // 0 = off
     std::wstring promptKeyName = L"F";
     float voiceVolume = 1.0f;
+    std::string textLanguage = "auto", voiceLanguage = "auto";
+    bool gamepad = true;
+    WORD padPrompt = 0;   // XInput button that opens Parley's own prompt (0 = none)
+    unsigned debugOpenVk = 0, debugInspectVk = 0;   // pack authors' keys ([Debug] OpenKey, InspectKey); 0 = off
     bool log = true;
 };
 
@@ -92,7 +111,7 @@ std::wstring g_dataDir;     // <bin64>\BSX\scripts\parley\data\ (trailing backsl
 std::wstring g_parleyDir;   // <bin64>\Parley\ (ini, log)
 std::wstring g_packsDir;    // <bin64>\Parley\packs\ (dialogue.json and voice files)
 Config g_cfg;
-bool g_native = false;      // game build matches: features that depend on game addresses are allowed
+bool g_native = false;      // at least one feature that depends on game addresses is on (see ResolveNative)
 
 HWND g_game = nullptr, g_window = nullptr;
 std::atomic<HWND> g_windowAtomic{nullptr};
@@ -230,6 +249,45 @@ std::wstring LoadConfig() {
     if (end != volume.c_str() && v >= 0) g_cfg.voiceVolume = (float)std::min(v, 10.0);
     else invalid += L" VoiceVolume";
     g_cfg.log = GetPrivateProfileIntW(L"Debug", L"Log", 1, ini.c_str()) != 0;
+    // Pack authors' keys: empty (off), F1-F12, a letter or a digit.
+    auto debugKey = [&](const wchar_t* key, unsigned& vk) {
+        std::wstring v = get(L"Debug", key, L"");
+        for (wchar_t& ch : v) ch = (wchar_t)towupper(ch);
+        vk = 0;
+        if (v.empty()) return;
+        if (v.size() == 1 && ((v[0] >= L'A' && v[0] <= L'Z') || (v[0] >= L'0' && v[0] <= L'9'))) { vk = v[0]; return; }
+        if (v[0] == L'F') {
+            const int n = _wtoi(v.c_str() + 1);
+            if (n >= 1 && n <= 12 && v.size() <= 3) { vk = VK_F1 + n - 1; return; }
+        }
+        invalid += std::wstring(L" ") + key;
+    };
+    debugKey(L"OpenKey", g_cfg.debugOpenVk);
+    debugKey(L"InspectKey", g_cfg.debugInspectVk);
+    g_cfg.gamepad = GetPrivateProfileIntW(L"Gamepad", L"Enabled", 1, ini.c_str()) != 0;
+    {
+        const std::wstring b = get(L"Gamepad", L"PromptButton", L"none");
+        static const struct { const wchar_t* name; WORD mask; } buttons[] = {
+            {L"none", 0}, {L"A", XINPUT_GAMEPAD_A}, {L"B", XINPUT_GAMEPAD_B}, {L"X", XINPUT_GAMEPAD_X},
+            {L"Y", XINPUT_GAMEPAD_Y}, {L"LB", XINPUT_GAMEPAD_LEFT_SHOULDER}, {L"RB", XINPUT_GAMEPAD_RIGHT_SHOULDER},
+            {L"LS", XINPUT_GAMEPAD_LEFT_THUMB}, {L"RS", XINPUT_GAMEPAD_RIGHT_THUMB}};
+        bool found = false;
+        for (const auto& k : buttons)
+            if (!_wcsicmp(b.c_str(), k.name)) { g_cfg.padPrompt = k.mask; found = true; }
+        if (!found) invalid += L" PromptButton";
+    }
+    // A language code: letters, digits and "-", up to 15 characters (or "auto").
+    auto language = [&](const wchar_t* key, std::string& out) {
+        const std::wstring v = get(L"Language", key, L"auto");
+        bool ok = !v.empty() && v.size() < 16;
+        for (wchar_t ch : v)
+            if (!(ch < 128 && (iswalnum(ch) || ch == L'-'))) ok = false;
+        if (!ok) { invalid += std::wstring(L" ") + key; return; }
+        out.clear();
+        for (wchar_t ch : v) out += (char)ch;
+    };
+    language(L"Text", g_cfg.textLanguage);
+    language(L"Voice", g_cfg.voiceLanguage);
     return invalid;
 }
 
@@ -253,23 +311,116 @@ std::string GameBuild() {
     return v;
 }
 
-// Decides g_native and writes data\asi_status.txt for the engine: version, game_build, native, and prompt_key (the
-// PromptTalk key, empty if off), which the engine puts in the prompt it sends back ("prompt=<key>|Talk").
-void CheckGameBuild() {
-    std::string build = GameBuild();
-    g_native = build == kSupportedGameBuild;
-    if (build.empty()) build = "unknown";
-    if (g_native)
-        Log(L"game build %hs: native features on", build.c_str());
-    else
-        Log(L"WARNING: game build %hs is not %hs, the build Parley's native features were made for. They are OFF: "
-            L"Ctrl-menu Talk item, native lines, gestures, mouth carriers. The dialogue window, Parley's own prompt and "
-            L"voice files still work. Look for a Parley update for this game version.",
-            build.c_str(), kSupportedGameBuild);
-    char text[160];
-    snprintf(text, sizeof text, "version=%s\ngame_build=%s\nnative=%d\nprompt_key=%s\n", kVersion, build.c_str(),
-             g_native ? 1 : 0, KeyName(g_cfg.keyPrompt).c_str());
+// ---- languages ------------------------------------------------------------------------------------------------------
+// The game's text language is the one Steam runs it in: "language" in <steamapps>\appmanifest_3321460.acf (Steam's
+// names, turned into the codes packs use). Without it, the Windows language.
+std::string SteamLanguageCode(const std::string& steam) {
+    static const char* const map[][2] = {
+        {"english", "en"}, {"brazilian", "pt-BR"}, {"portuguese", "pt-PT"}, {"spanish", "es"}, {"latam", "es-419"},
+        {"french", "fr"}, {"german", "de"}, {"italian", "it"}, {"polish", "pl"}, {"russian", "ru"}, {"turkish", "tr"},
+        {"japanese", "ja"}, {"koreana", "ko"}, {"schinese", "zh-CN"}, {"tchinese", "zh-TW"}, {"thai", "th"},
+        {"arabic", "ar"}, {"czech", "cs"}, {"danish", "da"}, {"dutch", "nl"}, {"finnish", "fi"}, {"greek", "el"},
+        {"hungarian", "hu"}, {"indonesian", "id"}, {"norwegian", "no"}, {"romanian", "ro"}, {"swedish", "sv"},
+        {"ukrainian", "uk"}, {"vietnamese", "vi"}, {"bulgarian", "bg"}};
+    for (const auto& m : map)
+        if (steam == m[0]) return m[1];
+    return "";
+}
+
+std::string QuotedAfter(const std::string& text, const std::string& key) {
+    const size_t k = text.find(key);
+    if (k == std::string::npos) return "";
+    const size_t a = text.find('"', k + key.size());
+    const size_t b = a == std::string::npos ? a : text.find('"', a + 1);
+    return b == std::string::npos ? "" : text.substr(a + 1, b - a - 1);
+}
+
+std::string GameTextLanguage(const char*& source) {
+    wchar_t exe[MAX_PATH] = {0};
+    GetModuleFileNameW(nullptr, exe, MAX_PATH);
+    std::wstring dir = exe;   // <steamapps>\common\Crimson Desert\bin64\CrimsonDesert.exe
+    for (int i = 0; i < 4 && dir.find_last_of(L"\\/") != std::wstring::npos; i++) dir.resize(dir.find_last_of(L"\\/"));
+    const std::string code = SteamLanguageCode(QuotedAfter(ReadWholeFile(dir + L"\\appmanifest_3321460.acf"), "\"language\""));
+    if (!code.empty()) { source = "Steam"; return code; }
+    wchar_t name[LOCALE_NAME_MAX_LENGTH] = {0};
+    source = "Windows";
+    if (!GetUserDefaultLocaleName(name, LOCALE_NAME_MAX_LENGTH)) return "en";
+    std::string out;
+    for (const wchar_t* p = name; *p && *p < 128; p++) out += (char)*p;
+    return out.empty() ? "en" : out;
+}
+
+// The voice language: "_voiceLanguage" in the game's options file, user_engine_option_save.xml in
+// %LOCALAPPDATA%\Pearl Abyss\CD\save (e.g. ENG). Empty if unknown.
+std::string GameVoiceLanguage() {
+    wchar_t local[MAX_PATH] = {0};
+    if (!GetEnvironmentVariableW(L"LOCALAPPDATA", local, MAX_PATH)) return "";
+    const std::string xml = ReadWholeFile(std::wstring(local) + L"\\Pearl Abyss\\CD\\save\\user_engine_option_save.xml");
+    const size_t k = xml.find("\"_voiceLanguage\"");
+    std::string v = k == std::string::npos ? "" : QuotedAfter(xml.substr(k), "_value=");
+    for (char& ch : v) ch = (char)toupper((unsigned char)ch);
+    static const char* const map[][2] = {
+        {"ENG", "en"}, {"KOR", "ko"}, {"JPN", "ja"}, {"JAP", "ja"}, {"CHN", "zh-CN"}, {"CHS", "zh-CN"}, {"ZHO", "zh-CN"},
+        {"CHT", "zh-TW"}, {"FRA", "fr"}, {"FRE", "fr"}, {"DEU", "de"}, {"GER", "de"}, {"SPA", "es"}, {"ESP", "es"},
+        {"POR", "pt-BR"}, {"BRA", "pt-BR"}, {"PTB", "pt-BR"}, {"RUS", "ru"}, {"ITA", "it"}, {"POL", "pl"}};
+    for (const auto& m : map)
+        if (v == m[0]) return m[1];
+    return "";
+}
+
+std::string g_textLanguage = "en", g_voiceLanguage = "en";
+
+void DecideLanguages() {
+    const char* source = "Parley.ini";
+    g_textLanguage = g_cfg.textLanguage == "auto" ? GameTextLanguage(source) : g_cfg.textLanguage;
+    const char* voiceSource = "Parley.ini";
+    if (g_cfg.voiceLanguage != "auto") {
+        g_voiceLanguage = g_cfg.voiceLanguage;
+    } else {
+        g_voiceLanguage = GameVoiceLanguage();
+        voiceSource = "the game's options";
+        if (g_voiceLanguage.empty()) { g_voiceLanguage = g_textLanguage; voiceSource = "the text language"; }
+    }
+    Log(L"language: text %hs (%hs), voice %hs (%hs)", g_textLanguage.c_str(), source, g_voiceLanguage.c_str(), voiceSource);
+}
+
+// ---- game addresses and data\asi_status.txt ---------------------------------------------------------------------------
+// Which native features can run: native lines and mouth carriers (speech), AI events (gestures), the send-queue
+// observer (the Ctrl-menu "Talk" item chosen with the mouse or a controller). See game_addresses.h.
+bool g_speechOn = false, g_eventsOn = false, g_sendqOn = false;
+std::string g_build = "unknown";
+
+// asi_status.txt for the engine: version, game_build, native (any native feature on), prompt_key (the PromptTalk
+// key, empty if off, which the engine puts in the prompt it sends back: "prompt=<key>|Talk"), and the languages.
+void WriteAsiStatus() {
+    char text[400];
+    snprintf(text, sizeof text,
+             "version=%s\ngame_build=%s\nnative=%d\nspeech=%d\nevents=%d\nprompt_key=%s\nlanguage=%s\nvoice_language=%s\n"
+             "debug_open_vk=%u\ndebug_inspect_vk=%u\n",
+             kVersion, g_build.c_str(), g_native ? 1 : 0, g_speechOn ? 1 : 0, g_eventsOn ? 1 : 0,
+             KeyName(g_cfg.keyPrompt).c_str(), g_textLanguage.c_str(), g_voiceLanguage.c_str(), g_cfg.debugOpenVk,
+             g_cfg.debugInspectVk);
     WriteWholeFile(g_dataDir + L"asi_status.txt", text);
+}
+
+void ResolveNative() {
+    const std::wstring lines = addr::Resolve(g_build);
+    for (size_t a = 0, b; a < lines.size(); a = b + 1) {
+        b = lines.find(L'\n', a);
+        if (b == std::wstring::npos) b = lines.size();
+        if (b > a) Log(L"%ls", lines.substr(a, b - a).c_str());
+    }
+    g_speechOn = addr::SpeechReady();
+    g_eventsOn = addr::EventsReady();
+    g_sendqOn = addr::SendQueueReady();
+    g_native = g_speechOn || g_eventsOn || g_sendqOn;
+    Log(L"game build %hs: native lines and mouth %ls, gestures %ls, Ctrl-menu Talk item by mouse or controller %ls",
+        g_build.c_str(), g_speechOn ? L"ON" : L"off", g_eventsOn ? L"ON" : L"off", g_sendqOn ? L"ON" : L"off");
+    if (!g_native)
+        Log(L"WARNING: none of Parley's game features could be placed on game build %hs (see the address lines above). "
+            L"The dialogue window, Parley's own prompt, the Talk keys and voice files still work. Updating CDAL, or "
+            L"Parley, brings them back.", g_build.c_str());
+    WriteAsiStatus();
 }
 
 // ---- screen.txt / choice.txt --------------------------------------------------------------------------------------
@@ -427,9 +578,35 @@ LONG g_absX = LONG_MIN, g_absY = LONG_MIN;   // last absolute raw position (remo
 // and presses the game got.
 const USHORT kButtonDowns = 0x0155;
 USHORT g_buttonsTaken[2] = {}, g_buttonsPassed[2] = {};
+std::atomic<int> g_heldByParley{0};   // presses Parley took whose release has not come yet
 const wchar_t* const kOldProcProp = L"ParleyOldWndProc";
 
+// With no dialogue, no prompt, no pack NPC with the "Talk" item in range and no press of Parley's still held, the
+// window procedure hands every message straight to the game without reading any input: most of the time Parley
+// costs the game's message loop nothing (fast mice send thousands of WM_INPUT a second).
+inline bool FilterIdle() {
+    return !g_visible.load(std::memory_order_relaxed) && !g_talkArmed.load(std::memory_order_relaxed) &&
+           !g_promptMode.load(std::memory_order_relaxed) && g_heldByParley.load(std::memory_order_relaxed) == 0 &&
+           !g_buttonsTaken[kRaw] && !g_buttonsTaken[kLegacy];
+}
+
+// When the dialogue opens: keys and buttons already held were pressed while Parley was not looking (the filter was
+// idle), so they are the game's: their auto-repeats are held back silently and their releases go to the game.
+void MarkHeldAsGames() {
+    for (int vk = 3; vk < 255; vk++)
+        if ((GetAsyncKeyState(vk) & 0x8000) && !g_swallowed[kRaw][vk] && !g_swallowed[kLegacy][vk])
+            g_passed[kRaw][vk] = g_passed[kLegacy][vk] = true;
+    const struct { int vk; USHORT flag; } buttons[] = {{VK_LBUTTON, RI_MOUSE_BUTTON_1_DOWN}, {VK_RBUTTON, RI_MOUSE_BUTTON_2_DOWN},
+        {VK_MBUTTON, RI_MOUSE_BUTTON_3_DOWN}, {VK_XBUTTON1, RI_MOUSE_BUTTON_4_DOWN}, {VK_XBUTTON2, RI_MOUSE_BUTTON_5_DOWN}};
+    for (const auto& b : buttons)
+        if ((GetAsyncKeyState(b.vk) & 0x8000) && !((g_buttonsTaken[kRaw] | g_buttonsTaken[kLegacy]) & b.flag)) {
+            g_buttonsPassed[kRaw] |= b.flag;
+            g_buttonsPassed[kLegacy] |= b.flag;
+        }
+}
+
 void ResetKeys() {   // the game window lost the focus: releases will go elsewhere
+    g_heldByParley = 0;
     memset(g_swallowed, 0, sizeof g_swallowed);
     memset(g_passed, 0, sizeof g_passed);
     memset(g_posted, 0, sizeof g_posted);
@@ -447,6 +624,7 @@ bool FilterKey(int src, unsigned vk, bool down) {
         g_passed[src][vk] = false;
         const bool mine = g_swallowed[src][vk];
         g_swallowed[src][vk] = false;
+        if (mine && g_heldByParley.load() > 0) g_heldByParley--;
         return mine;
     }
     if (g_swallowed[src][vk]) return true;                 // auto-repeat of a press Parley took
@@ -485,6 +663,7 @@ bool FilterKey(int src, unsigned vk, bool down) {
         return false;
     }
     g_swallowed[src][vk] = true;
+    g_heldByParley++;
     if (action && !g_posted[vk]) {
         g_posted[vk] = true;
         PostMessageW(g_windowAtomic.load(), action, vk, 0);
@@ -578,9 +757,151 @@ void LegacyMouse(UINT m, WPARAM wp, LPARAM lp) {
     }
 }
 
+// ---- controllers (XInput) -------------------------------------------------------------------------------------------
+// The game reads Xbox controllers (and the others Steam Input presents as one) with XInputGetState, imported from
+// xinput1_4.dll. Parley points that import at PadGetState (the executable's import table; no game code changes):
+// while the dialogue is open the controller answers there (D-pad or left stick: select, A: confirm, B: leave) and the
+// game gets a neutral state, so the camera and the character stay still. A button pressed while the dialogue was open
+// stays hidden from the game until it is released. PlayStation controllers read by the game directly (its own
+// DualSense support, Steam Input off) do not go through XInput and are not filtered.
+using XInputGetStateFn = DWORD(WINAPI*)(DWORD, XINPUT_STATE*);
+XInputGetStateFn g_realXInputGetState = nullptr;
+std::atomic<uint32_t> g_padCalls{0};
+struct Pad {
+    WORD prev = 0;           // buttons at the previous call
+    WORD hidden = 0;         // buttons the game must not see until they are released
+    bool triggersHidden = false;
+    int stick = 0;           // left stick: -1 down, 1 up, 0 centred
+    DWORD stickRepeatAt = 0;
+};
+Pad g_pads[4];
+const SHORT kStickThreshold = 16000;
+
+// Test mode: the "real" state of controller 0 comes from data\test_pad.txt ("<buttons hex> <left stick y>").
+DWORD TestPadState(DWORD index, XINPUT_STATE* state) {
+    if (index != 0) return ERROR_DEVICE_NOT_CONNECTED;
+    static DWORD readAt = 0;
+    static unsigned buttons = 0;
+    static int ly = 0;
+    if (GetTickCount() - readAt > 30) {
+        readAt = GetTickCount();
+        buttons = 0;
+        ly = 0;
+        if (FILE* f = _wfopen((g_dataDir + L"test_pad.txt").c_str(), L"rb")) {
+            if (fscanf(f, "%x %d", &buttons, &ly) < 1) buttons = 0;
+            fclose(f);
+        }
+    }
+    static DWORD packet = 0;
+    memset(state, 0, sizeof *state);
+    state->dwPacketNumber = ++packet;
+    state->Gamepad.wButtons = (WORD)buttons;
+    state->Gamepad.sThumbLY = (SHORT)std::max(-32768, std::min(32767, ly));
+    return ERROR_SUCCESS;
+}
+
+void PostPadKey(UINT vk) { PostMessageW(g_windowAtomic.load(), WM_PARLEY_KEY, vk, 0); }
+
+DWORD WINAPI PadGetState(DWORD index, XINPUT_STATE* state) {
+    const DWORD r = g_testMode ? TestPadState(index, state)
+                               : (g_realXInputGetState ? g_realXInputGetState(index, state) : ERROR_DEVICE_NOT_CONNECTED);
+    g_padCalls.fetch_add(1, std::memory_order_relaxed);
+    if (r != ERROR_SUCCESS || !state || index >= 4 || !g_cfg.gamepad || !g_windowAtomic.load()) return r;
+    Pad& p = g_pads[index];
+    XINPUT_GAMEPAD& g = state->Gamepad;
+    const WORD buttons = g.wButtons, pressed = buttons & ~p.prev;
+    p.prev = buttons;
+    p.hidden &= buttons;   // released buttons come back
+    const int stick = g.sThumbLY > kStickThreshold ? 1 : (g.sThumbLY < -kStickThreshold ? -1 : 0);
+    if (g_visible.load() && GameReallyInFront()) {
+        if (pressed & XINPUT_GAMEPAD_DPAD_UP) PostPadKey(VK_UP);
+        if (pressed & XINPUT_GAMEPAD_DPAD_DOWN) PostPadKey(VK_DOWN);
+        if (pressed & XINPUT_GAMEPAD_A) PostPadKey(VK_RETURN);
+        if (pressed & XINPUT_GAMEPAD_B) PostPadKey(VK_ESCAPE);
+        // Left stick: one step when pushed, then a repeat every 150 ms after 400 ms.
+        if (stick && (stick != p.stick || GetTickCount() >= p.stickRepeatAt)) {
+            PostPadKey(stick > 0 ? VK_UP : VK_DOWN);
+            p.stickRepeatAt = GetTickCount() + (stick != p.stick ? 400 : 150);
+        }
+        p.stick = stick;
+        p.hidden |= buttons;
+        p.triggersHidden = g.bLeftTrigger > XINPUT_GAMEPAD_TRIGGER_THRESHOLD || g.bRightTrigger > XINPUT_GAMEPAD_TRIGGER_THRESHOLD;
+        memset(&g, 0, sizeof g);   // neutral for the game
+        return r;
+    }
+    p.stick = 0;
+    if (p.triggersHidden) {
+        if (g.bLeftTrigger <= XINPUT_GAMEPAD_TRIGGER_THRESHOLD && g.bRightTrigger <= XINPUT_GAMEPAD_TRIGGER_THRESHOLD)
+            p.triggersHidden = false;
+        else
+            g.bLeftTrigger = g.bRightTrigger = 0;
+    }
+    // Parley's own prompt (NPCs without the "Talk" item): the PromptButton from Parley.ini opens it.
+    if (g_cfg.padPrompt && (pressed & g_cfg.padPrompt) && g_promptMode.load() && GameReallyInFront()) {
+        p.hidden |= g_cfg.padPrompt;
+        PostMessageW(g_windowAtomic.load(), WM_PARLEY_TALK, 0, 0);
+    }
+    g.wButtons &= ~p.hidden;
+    return r;
+}
+
+// Points the main module's XInputGetState import (xinput1_4, 1_3 or 9_1_0; by name, ordinal 2, or by its address)
+// at PadGetState. Returns how many import slots now go through Parley.
+int HookXInput() {
+    auto* base = reinterpret_cast<uint8_t*>(GetModuleHandleW(nullptr));
+    auto* dos = reinterpret_cast<IMAGE_DOS_HEADER*>(base);
+    if (dos->e_magic != IMAGE_DOS_SIGNATURE) return 0;
+    auto* nt = reinterpret_cast<IMAGE_NT_HEADERS64*>(base + dos->e_lfanew);
+    const IMAGE_DATA_DIRECTORY& dir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
+    if (nt->Signature != IMAGE_NT_SIGNATURE || !dir.VirtualAddress) return 0;
+    int hooked = 0;
+    for (auto* d = reinterpret_cast<IMAGE_IMPORT_DESCRIPTOR*>(base + dir.VirtualAddress); d->Name; d++) {
+        const char* dll = reinterpret_cast<const char*>(base + d->Name);
+        if (_stricmp(dll, "xinput1_4.dll") && _stricmp(dll, "xinput1_3.dll") && _stricmp(dll, "xinput9_1_0.dll")) continue;
+        HMODULE m = GetModuleHandleA(dll);
+        const void* real = m ? reinterpret_cast<const void*>(GetProcAddress(m, "XInputGetState")) : nullptr;
+        auto* names = reinterpret_cast<IMAGE_THUNK_DATA64*>(base + (d->OriginalFirstThunk ? d->OriginalFirstThunk : d->FirstThunk));
+        auto* slots = reinterpret_cast<IMAGE_THUNK_DATA64*>(base + d->FirstThunk);
+        for (; slots->u1.Function; names++, slots++) {
+            void* current = reinterpret_cast<void*>(slots->u1.Function);
+            if (current == reinterpret_cast<void*>(&PadGetState)) { hooked++; continue; }
+            bool match = real && current == real;
+            if (!match && d->OriginalFirstThunk) {
+                if (IMAGE_SNAP_BY_ORDINAL64(names->u1.Ordinal))
+                    match = IMAGE_ORDINAL64(names->u1.Ordinal) == 2;
+                else
+                    match = !strcmp(reinterpret_cast<IMAGE_IMPORT_BY_NAME*>(base + names->u1.AddressOfData)->Name, "XInputGetState");
+            }
+            if (!match) continue;
+            if (!g_realXInputGetState) g_realXInputGetState = reinterpret_cast<XInputGetStateFn>(current);
+            DWORD old = 0;
+            if (!VirtualProtect(&slots->u1.Function, 8, PAGE_READWRITE, &old)) continue;
+            InterlockedExchangePointer(reinterpret_cast<void**>(&slots->u1.Function), reinterpret_cast<void*>(&PadGetState));
+            VirtualProtect(&slots->u1.Function, 8, old, &old);
+            hooked++;
+        }
+    }
+    return hooked;
+}
+
+// The windows Parley subclassed and their previous window procedures (kept here so that no message pays for a
+// property lookup; the property stays as the marker that a window is subclassed).
+struct Subclassed { std::atomic<HWND> h{nullptr}; std::atomic<WNDPROC> old{nullptr}; };
+Subclassed g_subclassed[8];
+
+WNDPROC OldProc(HWND h) {
+    for (auto& s : g_subclassed)
+        if (s.h.load(std::memory_order_acquire) == h) return s.old.load(std::memory_order_acquire);
+    return reinterpret_cast<WNDPROC>(GetPropW(h, kOldProcProp));
+}
+
 LRESULT CALLBACK GameWindowSubclass(HWND h, UINT m, WPARAM wp, LPARAM lp) {
-    const WNDPROC old = reinterpret_cast<WNDPROC>(GetPropW(h, kOldProcProp));
-    if (!g_windowAtomic.load()) return old ? CallWindowProcW(old, h, m, wp, lp) : DefWindowProcW(h, m, wp, lp);
+    const WNDPROC old = OldProc(h);
+    if (!old) return DefWindowProcW(h, m, wp, lp);
+    if (!g_windowAtomic.load(std::memory_order_relaxed) || FilterIdle()) {
+        if (m == WM_KILLFOCUS || (m == WM_ACTIVATEAPP && !wp)) ResetKeys();
+        return CallWindowProcW(old, h, m, wp, lp);
+    }
     switch (m) {
         case WM_INPUT:
             if (FilterRawInput(wp, lp)) return DefWindowProcW(h, m, wp, lp);
@@ -631,6 +952,14 @@ void SubclassWindow(HWND h, const wchar_t* what) {
     const LONG_PTR old = GetWindowLongPtrW(h, GWLP_WNDPROC);
     if (!old) return;
     SetPropW(h, kOldProcProp, reinterpret_cast<HANDLE>(old));
+    // Cache it (a reused window handle replaces its old entry; otherwise the oldest entry is recycled).
+    Subclassed* slot = nullptr;
+    for (auto& s : g_subclassed)
+        if (s.h.load() == h || (!slot && !s.h.load())) { slot = &s; if (s.h.load() == h) break; }
+    if (!slot) slot = &g_subclassed[0];
+    slot->h.store(nullptr, std::memory_order_release);
+    slot->old.store(reinterpret_cast<WNDPROC>(old), std::memory_order_release);
+    slot->h.store(h, std::memory_order_release);
     SetWindowLongPtrW(h, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(GameWindowSubclass));
     Log(L"%ls %p subclassed: Parley reads its keys and mouse there", what, h);
 }
@@ -657,6 +986,7 @@ void CheckRawInputTargets() {
 
 // ---- drawing ----------------------------------------------------------------------------------------------------
 void SaveScreenshot(int w, int h);
+void DrawNotice(int w, float s);
 
 void ReleaseSurface() {
     if (g_rt) { g_rt->Release(); g_rt = nullptr; }
@@ -834,6 +1164,7 @@ void DrawDialogue() {
         arrow->Release();
     }
 
+    DrawNotice(w, h / 900.0f);
     g_rt->EndDraw();
     Present(origin, w, h);
     if (g_testMode && g_shotTaken != g_screen.id * 100 + g_selection) {
@@ -866,6 +1197,70 @@ void ReadPromptPos() {
         g_promptPosTime = at.ftLastWriteTime;
     }
     fclose(f);
+}
+
+// ---- notices for pack authors (data\notice.txt) ----------------------------------------------------------------------
+// The engine writes a short message (Parley.ini [Debug] OpenKey / InspectKey); it is drawn at the top of the screen
+// for 4 seconds, and a "copy=<text>" line also puts that text on the clipboard.
+std::wstring g_notice;
+DWORD g_noticeUntil = 0;
+
+void CopyToClipboard(const std::wstring& text) {
+    if (!OpenClipboard(g_window)) return;
+    EmptyClipboard();
+    const size_t bytes = (text.size() + 1) * sizeof(wchar_t);
+    if (HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, bytes)) {
+        if (void* p = GlobalLock(mem)) {
+            memcpy(p, text.c_str(), bytes);
+            GlobalUnlock(mem);
+            if (!SetClipboardData(CF_UNICODETEXT, mem)) GlobalFree(mem);
+        } else {
+            GlobalFree(mem);
+        }
+    }
+    CloseClipboard();
+}
+
+void HandleNoticeFile() {
+    const std::wstring path = g_dataDir + L"notice.txt";
+    if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) return;
+    const std::string raw = ReadWholeFile(path);
+    DeleteFileW(path.c_str());
+    size_t end = raw.find('\n');
+    g_notice = Utf8ToWide(raw.substr(0, end));
+    g_noticeUntil = GetTickCount() + 4000;
+    const size_t copy = raw.find("copy=");
+    if (copy != std::string::npos) {
+        const size_t stop = raw.find('\n', copy);
+        CopyToClipboard(Utf8ToWide(raw.substr(copy + 5, stop == std::string::npos ? std::string::npos : stop - copy - 5)));
+    }
+    Log(L"notice: %ls", g_notice.c_str());
+}
+
+bool NoticeShown() { return !g_notice.empty() && GetTickCount() < g_noticeUntil; }
+
+// Drawn inside a BeginDraw/EndDraw of the dialogue, the prompt or a frame of its own.
+void DrawNotice(int w, float s) {
+    if (!NoticeShown()) return;
+    const float tw = TextWidth(g_notice, g_fmtKey), y = 40 * s;
+    FadedBand(w / 2.0f - tw / 2 - 50 * s, w / 2.0f + tw / 2 + 50 * s, y - 6 * s, y + 26 * s, 0.7f);
+    DrawLabel(g_notice, g_fmtKey, D2D1::RectF(w / 2.0f - tw / 2 - 2, y, w / 2.0f + tw / 2 + 4, y + 24 * s),
+              D2D1::ColorF(0.97f, 0.93f, 0.82f, 1));
+}
+
+void DrawNoticeFrame() {
+    RECT cli;
+    GetClientRect(g_game, &cli);
+    POINT origin{0, 0};
+    ClientToScreen(g_game, &origin);
+    const int w = cli.right - cli.left, h = cli.bottom - cli.top;
+    if (w <= 0 || h <= 0 || !PrepareSurface(w, h)) return;
+    g_rt->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+    g_rt->BeginDraw();
+    g_rt->Clear(D2D1::ColorF(0, 0, 0, 0));
+    DrawNotice(w, h / 900.0f);
+    g_rt->EndDraw();
+    Present(origin, w, h);
 }
 
 void DrawPrompt() {
@@ -923,6 +1318,7 @@ void DrawPrompt() {
         x = (w - total) / 2.0f + wk + 10 * s + 12 * s;
         DrawLabel(action, g_fmtSubtitle, D2D1::RectF(x, y, x + wa + 4, y + 28 * s), D2D1::ColorF(0.97f, 0.96f, 0.93f, 1));
     }
+    DrawNotice(w, s);
     g_rt->EndDraw();
     Present(origin, w, h);
     if (g_testMode && g_shotTaken != -7) {
@@ -1061,7 +1457,7 @@ LRESULT CALLBACK WindowProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
         }
         case WM_PARLEY_TALK: {
             // Ask the engine for a conversation; it checks focus and distance before opening one.
-            const std::string key = KeyName((unsigned)wp);
+            const std::string key = wp ? KeyName((unsigned)wp) : std::string("controller");
             if (WriteWholeFile(g_dataDir + L"talk_key.txt", key + "\n"))
                 Log(L"talk key %hs swallowed: conversation requested", key.c_str());
             else
@@ -1367,7 +1763,7 @@ void HandleVoiceFile() {
     if (!ms) { Log(L"voice: %ls is not a playable PCM WAV", file.c_str()); return; }
     Log(L"voice: %ls (%u ms, volume %.2f)", relative.c_str(), ms, finalVolume);
     if (!actor || !strcmp(types, "-")) return;
-    if (g_native) StartMouth((uintptr_t)actor, types, ms, n >= 6, x, y, z);
+    if (g_speechOn) StartMouth((uintptr_t)actor, types, ms, n >= 6, x, y, z);
     else Log(L"voice: no mouth carriers (native features are off)");
 }
 
@@ -1383,7 +1779,7 @@ void HandleSpeakFile() {
     fclose(f);
     DeleteFileW(path.c_str());
     if (n < 2) return;
-    if (!g_native) { Log(L"speak.txt ignored: native features are off"); return; }
+    if (!g_speechOn) { Log(L"speak.txt ignored: native lines are off on this game build"); return; }
     Log(L"%ls (actor %llx, type %u, param %u)", speech::Request((uintptr_t)actor, (uint16_t)type, (uint16_t)param),
         actor, type, param);
 }
@@ -1400,7 +1796,7 @@ void HandleAiEventFile() {
     fclose(f);
     DeleteFileW(path.c_str());
     if (n < 2 || !actor) return;
-    if (!g_native) { Log(L"ai_event.txt ignored: native features are off"); return; }
+    if (!g_eventsOn) { Log(L"ai_event.txt ignored: gestures are off on this game build"); return; }
     Log(L"%ls (actor %llx, event %u, delay %llu)", speech::SendAiEvent((uintptr_t)actor, hash, delay), actor, hash, delay);
 }
 
@@ -1451,6 +1847,104 @@ std::string CompactJson(const std::string& s) {
     return r;
 }
 
+// The "voice" values of a pack (strings, or the strings of a language table) in its compacted JSON: a string key
+// "voice" is always followed by ':' (a string value never is).
+std::vector<std::string> VoiceValues(const std::string& j) {
+    std::vector<std::string> out;
+    auto readString = [&](size_t& p, std::string& s) {   // p on the opening quote; true if the string closed
+        s.clear();
+        for (p++; p < j.size(); p++) {
+            const char c = j[p];
+            if (c == '"') { p++; return true; }
+            if (c != '\\' || p + 1 >= j.size()) { s += c; continue; }
+            const char e = j[++p];
+            if (e == 'u' && p + 4 < j.size()) {
+                const unsigned cp = (unsigned)strtoul(j.substr(p + 1, 4).c_str(), nullptr, 16);
+                p += 4;
+                if (cp < 0x80) s += (char)cp;
+                else if (cp < 0x800) { s += (char)(0xC0 | (cp >> 6)); s += (char)(0x80 | (cp & 0x3F)); }
+                else { s += (char)(0xE0 | (cp >> 12)); s += (char)(0x80 | ((cp >> 6) & 0x3F)); s += (char)(0x80 | (cp & 0x3F)); }
+            } else {
+                s += e == 'n' ? '\n' : e == 't' ? '\t' : e == 'r' ? '\r' : e;
+            }
+        }
+        return false;
+    };
+    std::string key, value;
+    for (size_t i = 0; i < j.size();) {
+        if (j[i] != '"') { i++; continue; }
+        if (!readString(i, key)) break;
+        if (key != "voice" || i >= j.size() || j[i] != ':') continue;
+        i++;
+        if (i < j.size() && j[i] == '"') {
+            if (readString(i, value)) out.push_back(value);
+        } else if (i < j.size() && j[i] == '{') {
+            for (i++; i < j.size() && j[i] != '}';) {
+                if (j[i] != '"') { i++; continue; }
+                if (!readString(i, key)) return out;
+                if (i < j.size() && j[i] == ':' && i + 1 < j.size() && j[i + 1] == '"') {
+                    i++;
+                    if (readString(i, value)) out.push_back(value);
+                }
+            }
+        }
+    }
+    return out;
+}
+
+// Why a voice file cannot be played, or "" if it can (PlayVoice's rules: RIFF WAVE with fmt and data, PCM, < 64 MiB).
+std::string WavProblem(const std::wstring& path) {
+    FILE* f = _wfopen(path.c_str(), L"rb");
+    if (!f) return "not found";
+    uint8_t head[12] = {};
+    std::string why;
+    _fseeki64(f, 0, SEEK_END);
+    const long long size = _ftelli64(f);
+    _fseeki64(f, 0, SEEK_SET);
+    if (size >= 64ll * 1024 * 1024) why = "bigger than 64 MiB";
+    else if (fread(head, 1, 12, f) != 12 || memcmp(head, "RIFF", 4) || memcmp(head + 8, "WAVE", 4)) why = "not a WAV file";
+    bool fmt = false, data = false;
+    uint16_t format = 0;
+    for (int chunks = 0; why.empty() && chunks < 64; chunks++) {
+        uint8_t c[8];
+        if (fread(c, 1, 8, f) != 8) break;
+        uint32_t t = 0;
+        memcpy(&t, c + 4, 4);
+        if (!memcmp(c, "data", 4)) { data = true; break; }
+        if (!memcmp(c, "fmt ", 4)) {
+            uint8_t b[40] = {};
+            const size_t n = std::min<uint32_t>(t, 40);
+            if (fread(b, 1, n, f) != n) break;
+            memcpy(&format, b, 2);
+            if (format == 0xFFFE && n >= 26) memcpy(&format, b + 24, 2);   // WAVE_FORMAT_EXTENSIBLE: its subformat
+            fmt = true;
+            _fseeki64(f, (long long)t - (long long)n + (t & 1), SEEK_CUR);
+        } else {
+            _fseeki64(f, (long long)t + (t & 1), SEEK_CUR);
+        }
+    }
+    fclose(f);
+    if (!why.empty()) return why;
+    if (!fmt || !data) return "no fmt or data chunk";
+    if (format != 1) return "not PCM (format " + std::to_string(format) + "); save it as 16-bit PCM WAV";
+    return "";
+}
+
+// One line per voice file Parley.asi cannot play ("missing <file>", "bad <file>: <why>"), for the pack report.
+std::string VoiceReport(const std::wstring& pack, const std::string& json) {
+    std::string out;
+    std::set<std::string> seen;
+    for (const std::string& v : VoiceValues(json)) {
+        if (v.empty() || !seen.insert(v).second) continue;
+        if (v.find("..") != std::string::npos) { out += "bad " + v + ": \"..\" is not allowed in a voice path\n"; continue; }
+        const std::wstring path = g_packsDir + pack + L"\\" + Utf8ToWide(v);
+        const std::string why = WavProblem(path);
+        if (why == "not found") out += "missing " + v + "\n";
+        else if (!why.empty()) out += "bad " + v + ": " + why + "\n";
+    }
+    return out;
+}
+
 void MirrorPacks() {
     bool changed = false;
     std::set<std::wstring> sources;
@@ -1469,6 +1963,19 @@ void MirrorPacks() {
                 if (!(iswalnum(ch) && ch < 128) && ch != L'_' && ch != L'-' && ch != L' ' && ch != L'.') nameOk = false;
             const std::string json = CompactJson(raw);
             const std::wstring target = mirrorRoot + name + L"\\";
+            if (nameOk && GetFileAttributesW((target + L"mirror.txt").c_str()) != INVALID_FILE_ATTRIBUTES) {
+                // The voice check (voices.txt, read by the engine for the report) and the engine's report.txt, copied
+                // next to the pack's dialogue.json.
+                const std::string voices = VoiceReport(name, json);
+                if (voices != ReadWholeFile(target + L"voices.txt")) {
+                    if (voices.empty()) DeleteFileW((target + L"voices.txt").c_str());
+                    else WriteWholeFile(target + L"voices.txt", voices);
+                    changed = true;
+                }
+                const std::string report = ReadWholeFile(target + L"report.txt");
+                if (!report.empty() && report != ReadWholeFile(g_packsDir + name + L"\\report.txt"))
+                    WriteWholeFile(g_packsDir + name + L"\\report.txt", report);
+            }
             if (ReadWholeFile(target + L"dialogue.json") == json) continue;
             if (!nameOk) {
                 Log(L"packs: folder name \"%ls\" may only use unaccented letters, digits, space, _ - and .", name.c_str());
@@ -1493,8 +2000,8 @@ void MirrorPacks() {
             const std::wstring folder = mirrorRoot + d.cFileName + L"\\";
             if (sources.count(d.cFileName) || GetFileAttributesW((folder + L"mirror.txt").c_str()) == INVALID_FILE_ATTRIBUTES)
                 continue;
-            DeleteFileW((folder + L"dialogue.json").c_str());
-            DeleteFileW((folder + L"mirror.txt").c_str());
+            for (const wchar_t* file : {L"dialogue.json", L"voices.txt", L"report.txt", L"mirror.txt"})
+                DeleteFileW((folder + file).c_str());
             RemoveDirectoryW(folder.c_str());
             changed = true;
             Log(L"packs: %ls left bin64\\Parley\\packs; mirror deleted", d.cFileName);
@@ -1512,6 +2019,7 @@ void Show(int mode) {
     g_promptMode = mode == 2;
     const bool dialogue = mode == 1;
     if (dialogue != g_visible.load()) {
+        if (dialogue) MarkHeldAsGames();   // before the filter starts taking keys
         g_visible = dialogue;
         g_lastMouseLParam = -1;
         if (dialogue) g_cursorX = g_cursorY = -1;   // Parley's cursor appears only once the mouse moves
@@ -1537,7 +2045,10 @@ DWORD WINAPI Worker(LPVOID) {
         g_cfg.keyPrompt ? KeyName(g_cfg.keyPrompt).c_str() : "off", g_cfg.voiceVolume);
     if (!invalid.empty()) Log(L"config: invalid values kept at their defaults:%ls", invalid.c_str());
     if (g_testMode) Log(L"test mode %d (PARLEY_TEST)", g_testMode);
-    CheckGameBuild();
+    g_build = GameBuild();
+    if (g_build.empty()) g_build = "unknown";
+    Log(L"game build %hs", g_build.c_str());
+    DecideLanguages();
 
     while (!g_game) {   // wait for the game window
         UpdateGameWindow();
@@ -1562,7 +2073,9 @@ DWORD WINAPI Worker(LPVOID) {
 
     int formatsHeight = 0;
     DWORD lastWindowCheck = 0, lastQueueCheck = 0, lastMirror = 0;
-    bool speechTried = false;
+    bool resolved = false;
+    const DWORD started = GetTickCount();
+    DWORD padCheckAt = 0;
     for (;;) {
         MSG msg;
         while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
@@ -1577,11 +2090,28 @@ DWORD WINAPI Worker(LPVOID) {
                 CheckRawInputTargets();
             }
         }
-        if (g_native) {
-            if (!speechTried) {
-                speechTried = true;
-                if (const wchar_t* m = speech::Enable()) Log(L"%ls", m);
+        // Game addresses: once the main game window exists (BSX has started CDAL by then), or after 30 s anyway.
+        if (!resolved) {
+            wchar_t cls[64] = {0};
+            if (g_game) GetClassNameW(g_game, cls, 64);
+            if (!wcscmp(cls, L"WindowsLauncherClassName") || GetTickCount() - started > 30000 || g_testMode) {
+                resolved = true;
+                ResolveNative();
+                if (g_speechOn)
+                    if (const wchar_t* m = speech::Enable()) Log(L"%ls", m);
+                if (g_cfg.gamepad) {
+                    const int slots = HookXInput();
+                    Log(L"controllers: %d XInputGetState import(s) of the game now go through Parley%ls", slots,
+                        slots ? L"" : L" (none found: controllers are not filtered)");
+                    padCheckAt = GetTickCount() + 20000;
+                }
             }
+        }
+        if (padCheckAt && GetTickCount() >= padCheckAt) {
+            padCheckAt = 0;
+            Log(L"controllers: the game read the controller state %u times through Parley in 20 s", g_padCalls.load());
+        }
+        if (g_sendqOn) {
             if (GetTickCount() - lastQueueCheck > 2000) {   // installs once the queue exists, then follows it
                 lastQueueCheck = GetTickCount();
                 if (const wchar_t* m = sendq::Install()) Log(L"%ls", m);
@@ -1598,7 +2128,8 @@ DWORD WINAPI Worker(LPVOID) {
             MirrorPacks();
         }
         ReadScreen();
-        const int mode = ShouldShowDialogue() ? 1 : (ShouldShowPrompt() ? 2 : 0);
+        HandleNoticeFile();
+        const int mode = ShouldShowDialogue() ? 1 : (ShouldShowPrompt() ? 2 : (NoticeShown() && g_game ? 3 : 0));
         Show(mode);
         if (mode) {
             RECT r;
@@ -1608,7 +2139,8 @@ DWORD WINAPI Worker(LPVOID) {
                 formatsHeight = r.bottom;
             }
             if (mode == 1) DrawDialogue();
-            else DrawPrompt();
+            else if (mode == 2) DrawPrompt();
+            else DrawNoticeFrame();
         }
         // Every 10 ms while a carrier is being silenced (the reverb must be cleared often, window or not), else 16 ms
         // with something on screen and 100 ms idle.
@@ -1647,6 +2179,7 @@ extern "C" BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID) {
     // A conversation from the previous session must not come back: the engine rewrites the screen when it loads.
     DeleteFileW((g_dataDir + L"screen.txt").c_str());
     DeleteFileW((g_dataDir + L"choice.txt").c_str());
+    DeleteFileW((g_dataDir + L"asi_status.txt").c_str());   // rewritten once the game addresses are known
     CloseHandle(CreateThread(nullptr, 0, Worker, nullptr, 0, nullptr));
     return TRUE;
 }

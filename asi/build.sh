@@ -14,6 +14,6 @@ g++ -std=c++17 -O2 -Wall -Wno-unknown-pragmas -shared -static -static-libgcc -st
 ls -la build/Parley.asi
 if [ "$1" = "test" ]; then
     g++ -std=c++17 -O2 -Wall -municode -mwindows -static -s -DUNICODE -D_UNICODE \
-        -o build/test_host.exe test_host.cpp -lgdiplus -lshell32 -lgdi32 -luser32
+        -o build/test_host.exe test_host.cpp -lgdiplus -lshell32 -lgdi32 -luser32 -lxinput
     ls -la build/test_host.exe
 fi

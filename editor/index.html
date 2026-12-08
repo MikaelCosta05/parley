@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Parley pack editor</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="app" id="app">
+  <header class="topbar">
+    <div class="brand"><span class="brand-name">Parley</span><span class="brand-sub" data-i18n="ui.brandSub">Pack editor</span></div>
+    <div class="file-info" id="fileInfo" aria-live="polite"></div>
+    <div class="toolbar" role="toolbar" data-i18n-aria="ui.fileToolbar" aria-label="File">
+      <div class="menu-wrap">
+        <button type="button" id="btnNew" aria-haspopup="menu" aria-expanded="false" data-i18n="ui.new">New</button>
+        <div class="menu" id="newMenu" role="menu" hidden>
+          <button type="button" role="menuitem" data-new="main"><span data-i18n="menu.newMain">Main pack</span><span class="menu-help" data-i18n="menu.newMainHelp"></span></button>
+          <button type="button" role="menuitem" data-new="addon"><span data-i18n="menu.newAddon">Add-on pack</span><span class="menu-help" data-i18n="menu.newAddonHelp"></span></button>
+        </div>
+      </div>
+      <div class="menu-wrap">
+        <button type="button" id="btnOpen" aria-haspopup="menu" aria-expanded="false" data-i18n="ui.open">Open</button>
+        <div class="menu" id="openMenu" role="menu" hidden>
+          <button type="button" role="menuitem" id="menuOpenFolder"><span data-i18n="menu.openFolder">Pack folder…</span><span class="menu-help" data-i18n="menu.openFolderHelp"></span></button>
+          <button type="button" role="menuitem" id="menuOpenFile"><span data-i18n="menu.openFile">dialogue.json…</span><span class="menu-help" data-i18n="menu.openFileHelp"></span></button>
+        </div>
+      </div>
+      <div class="menu-wrap split">
+        <button type="button" id="btnSave" class="primary" data-i18n="ui.save" data-i18n-title="ui.saveTitle">Save</button><button type="button" id="btnSaveMore" class="primary split-arrow" aria-haspopup="menu" aria-expanded="false" data-i18n-aria="ui.saveMore" aria-label="More ways to save">▾</button>
+        <div class="menu" id="saveMenu" role="menu" hidden>
+          <button type="button" role="menuitem" id="menuSaveAs"><span data-i18n="menu.saveAs">Save as…</span></button>
+          <button type="button" role="menuitem" id="menuDownload"><span data-i18n="menu.download">Download dialogue.json</span></button>
+          <button type="button" role="menuitem" id="menuCopy"><span data-i18n="menu.copy">Copy JSON</span></button>
+        </div>
+      </div>
+      <button type="button" id="btnExport" data-i18n="ui.export" data-i18n-title="ui.exportTitle">Export mod</button>
+      <span class="toolbar-sep" aria-hidden="true"></span>
+      <button type="button" id="btnUndo" data-i18n="ui.undo" data-i18n-title="ui.undoTitle">Undo</button>
+      <button type="button" id="btnRedo" data-i18n="ui.redo" data-i18n-title="ui.redoTitle">Redo</button>
+      <span class="toolbar-sep" aria-hidden="true"></span>
+      <select id="uiLang" class="ui-lang" data-i18n-aria="ui.language" data-i18n-title="ui.language" aria-label="Language"></select>
+    </div>
+  </header>
+
+  <nav class="tabs" role="tablist" data-i18n-aria="ui.screens" aria-label="Screens" id="tabs">
+    <button type="button" role="tab" id="tab-pack" data-tab="pack" aria-controls="panel-pack" aria-selected="false"><span data-i18n="tab.pack">Pack</span></button>
+    <button type="button" role="tab" id="tab-nodes" data-tab="nodes" aria-controls="panel-nodes" aria-selected="false"><span data-i18n="tab.nodes">Nodes</span></button>
+    <button type="button" role="tab" id="tab-check" data-tab="check" aria-controls="panel-check" aria-selected="false"><span data-i18n="tab.check">Check</span><span class="tab-count" id="checkCount"></span></button>
+    <button type="button" role="tab" id="tab-preview" data-tab="preview" aria-controls="panel-preview" aria-selected="false"><span data-i18n="tab.preview">Preview</span></button>
+  </nav>
+
+  <main class="main" id="main">
+    <section class="panel" id="panel-welcome" hidden></section>
+    <section class="panel" id="panel-pack" role="tabpanel" aria-labelledby="tab-pack" hidden></section>
+    <section class="panel" id="panel-nodes" role="tabpanel" aria-labelledby="tab-nodes" hidden></section>
+    <section class="panel" id="panel-check" role="tabpanel" aria-labelledby="tab-check" hidden></section>
+    <section class="panel" id="panel-preview" role="tabpanel" aria-labelledby="tab-preview" hidden></section>
+  </main>
+
+  <footer class="statusbar">
+    <div class="status-msg" id="statusMsg" role="status" aria-live="polite"></div>
+    <div class="status-info" id="statusInfo"></div>
+  </footer>
+</div>
+
+<div class="drop-overlay" id="dropOverlay" hidden><div class="drop-box" data-i18n="ui.dropHere">Drop a dialogue.json or a pack folder</div></div>
+
+<dialog class="dialog" id="dialog">
+  <form method="dialog" id="dialogForm">
+    <h2 class="dialog-title" id="dialogTitle"></h2>
+    <div class="dialog-body" id="dialogBody"></div>
+    <div class="dialog-actions">
+      <button type="submit" value="cancel" id="dialogCancel">Cancel</button>
+      <button type="submit" value="ok" class="primary" id="dialogOk">OK</button>
+    </div>
+  </form>
+</dialog>
+
+<input type="file" id="fileInput" accept=".json,application/json" hidden>
+<input type="file" id="folderInput" webkitdirectory multiple hidden>
+<input type="file" id="extraInput" accept=".json,application/json" multiple hidden>
+<input type="file" id="extraFolderInput" webkitdirectory multiple hidden>
+
+<script src="i18n.js"></script>
+<script src="npcs.js"></script>
+<script src="pack-logic.js"></script>
+<script src="mod-export.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

@@ -1,4 +1,5 @@
-// Observer of the client -> server send queue. Game build 1.0.0.3850 only: the caller checks the build first.
+// Observer of the client -> server send queue. Installed only when game_addresses.h trusts the push function below
+// (verified by CDAL with Parley's site pack, or game build 1.0.0.3850), which pins down the offsets used here.
 //
 // Every request the game sends (ClientRequest::SendPacket, CDAL 335) is copied into an allocation and pushed onto a
 // queue Q = **(*(base+0x73F0CB0) + 0xE0). The push (0x16e9a10) locks the queue through [Q]+8, stores the allocation
@@ -10,6 +11,7 @@
 //
 // This is how the Ctrl-menu "Talk" item reaches Parley: choosing it sends InteractionPreemptionStep (id 0xA51).
 #pragma once
+#include "game_addresses.h"
 #include "safe_memory.h"
 #include <windows.h>
 #include <atomic>
@@ -18,8 +20,7 @@
 
 namespace sendq {
 
-constexpr uintptr_t kFramework = 0x73F0CB0;   // ClientRequest::Framework (CDAL 336), dereference once
-constexpr uint32_t kRingSize = 64;
+constexpr uint32_t kRingSize = 64;   // ClientRequest::Framework (CDAL 336, rva 0x73F0CB0 in 3850): addr::g_framework
 
 struct Packet { uint16_t id; uint16_t size; uint8_t data[32]; };
 inline Packet g_ring[kRingSize];
@@ -34,21 +35,36 @@ inline const void* g_lastAllocation = nullptr;
 
 inline bool SafeRead(const void* from, void* to, size_t n) { return safemem::Copy(from, to, n); }
 
+// Observe runs while the game holds the queue's lock, so its reads must be quick: under MSVC they are guarded by
+// structured exception handling (no system call); with other compilers, the VirtualQuery-checked copy.
+#if defined(_MSC_VER)
+inline bool FastRead(const void* from, void* to, size_t n) {
+    __try {
+        memcpy(to, from, n);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+#else
+inline bool FastRead(const void* from, void* to, size_t n) { return safemem::Copy(from, to, n); }
+#endif
+
 inline uint64_t Observe(void* q) {
     if (q != g_queue) return g_unlock(q);
     // Still locked: the tail is the request that was just pushed (or an old one, if a pop is unlocking).
     uintptr_t tail = 0, allocation = 0, buffer = 0;
-    if (SafeRead((uint8_t*)q + 0x50, &tail, 8) && tail && SafeRead((void*)tail, &allocation, 8) && allocation &&
-        (const void*)allocation != g_lastAllocation && SafeRead((void*)(allocation + 0x8000), &buffer, 8) && buffer) {
+    if (FastRead((uint8_t*)q + 0x50, &tail, 8) && tail && FastRead((void*)tail, &allocation, 8) && allocation &&
+        (const void*)allocation != g_lastAllocation && FastRead((void*)(allocation + 0x8000), &buffer, 8) && buffer) {
         g_lastAllocation = (const void*)allocation;
         uint8_t header[8];
-        if (SafeRead((void*)buffer, header, 8)) {
+        if (FastRead((void*)buffer, header, 8)) {
             const uint32_t i = g_written.load(std::memory_order_relaxed);
             Packet& p = g_ring[i % kRingSize];
             p.id = (uint16_t)(header[3] | (header[4] << 8));
             p.size = (uint16_t)(header[6] | (header[7] << 8));
             const size_t n = p.size < sizeof p.data ? p.size : sizeof p.data;
-            if (!SafeRead((void*)(buffer + 8), p.data, n)) std::memset(p.data, 0, sizeof p.data);
+            if (!FastRead((void*)(buffer + 8), p.data, n)) std::memset(p.data, 0, sizeof p.data);
             g_written.store(i + 1, std::memory_order_release);
         }
     }
@@ -60,7 +76,8 @@ inline uint64_t Observe(void* q) {
 inline const wchar_t* Install() {
     const uintptr_t base = (uintptr_t)GetModuleHandleW(nullptr);
     uintptr_t fw = 0, q1 = 0, q = 0, vt = 0;
-    if (!SafeRead((void*)(base + kFramework), &fw, 8) || !fw) return nullptr;
+    if (!addr::SendQueueReady()) return nullptr;
+    if (!SafeRead((void*)addr::g_framework.address, &fw, 8) || !fw) return nullptr;
     if (!SafeRead((void*)(fw + 0xE0), &q1, 8) || !q1) return nullptr;
     if (!SafeRead((void*)q1, &q, 8) || !q) return nullptr;
     if (!SafeRead((void*)q, &vt, 8) || !vt) return nullptr;
