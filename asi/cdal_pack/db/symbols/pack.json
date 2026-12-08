@@ -21,7 +21,8 @@
         {
           "pattern": "rtti .?AVClientAiActorComponent@pa@@",
           "ops": [
-            "ptr 0x2f0"
+            "ptr 0x2f0",
+            "expect E9 ?? ?? ?? ??"
           ],
           "source": "cdal pack sign, 1.0.0.3850"
         }
@@ -32,6 +33,14 @@
       "name": "AiActorComponent::EnqueueEvent",
       "kind": "function",
       "signatures": [
+        {
+          "pattern": "rtti .?AVClientAiActorComponent@pa@@",
+          "ops": [
+            "ptr 0x198",
+            "expect 48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18"
+          ],
+          "source": "RTTI vtable slot 51, 1.0.0.3850"
+        },
         {
           "pattern": "48 89 5C 24 ?? 48 89 6C 24 ?? 48 89 74 24 ?? 48 89 7C 24 ?? 41 56 48 81 EC ?? ?? ?? ?? 49 8B F9",
           "ops": [],

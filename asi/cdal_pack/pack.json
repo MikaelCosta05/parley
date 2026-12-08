@@ -5,7 +5,7 @@
   "sites": [
     { "name": "AiActorComponent::vftable", "rva": "0x5B57D80", "kind": "vtable", "rtti": ".?AVClientAiActorComponent@pa@@" },
     { "name": "AiActorComponent::RequestDialogue", "rva": "0xA81370", "kind": "function", "vtable": "AiActorComponent::vftable", "slot": 94 },
-    { "name": "AiActorComponent::EnqueueEvent", "rva": "0xA7F990", "kind": "function", "verify": "body" },
+    { "name": "AiActorComponent::EnqueueEvent", "rva": "0xA7F990", "kind": "function", "vtable": "AiActorComponent::vftable", "slot": 51, "verify": "body" },
     { "name": "AiEvent::Construct", "rva": "0x19E8F90", "kind": "function", "verify": "body" },
     { "name": "AiEvent::Tail", "rva": "0x2363C20", "kind": "function", "verify": "body" },
     { "name": "SendQueue::Push", "rva": "0x16E9A10", "kind": "function", "verify": "body" }

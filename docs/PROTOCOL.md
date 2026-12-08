@@ -43,11 +43,11 @@ swallows the CtrlMenuTalk/QuickTalk keys and writes `talk_key.txt`).
 ## Game addresses
 
 Parley.asi resolves the game addresses it needs once the main game window exists (`asi/game_addresses.h`): through
-`cdal.dll` (CDAL's own id 336 for `ClientRequest::Framework`, and Parley's site pack `bin64\CDAL\packs\parley\`,
-made from `asi\cdal_pack\pack.json`), or, without them, the addresses known for game build 1.0.0.3850 on that build.
+`cdal.dll` (looking up `ClientRequest::SendPacket` by name, and Parley's site pack `bin64\CDAL\packs\parley\`,
+made from `asi\cdal_pack\pack.json`), reporting each feature to CDAL with `cdal_report_feature`.
 Three features are switched separately: `speech` (native lines and lip-movement carriers), `events` (AI events) and the
-send-queue observer (the Talk option chosen with the mouse or a controller; it needs the queue's push function
-verified, since its code pins down the offsets the observer reads). A feature that is off still reads and deletes
+send-packet observer (the Talk option chosen with the mouse or a controller, hooked through `cdal_hook_function_id`
+under owner `"Parley"`). A feature that is off still reads and deletes
 its files (`speak.txt`, `ai_event.txt`), so the engine never waits on them, and voice files play without carriers.
 The engine stops writing those two files when it sees `native=0`.
 
@@ -63,7 +63,7 @@ they were. Buttons pressed during the dialogue stay hidden from the game until r
 
 The data mod "Parley - Base" adds interaction **1950001** (a clone of CheekKiss 1000370 named with the game's own
 "Talk" string); each pack's data mod appends it to its NPCs. Choosing it sends an InteractionPreemptionStep packet
-(0xA51: `[u32 who][u32 target][u32 interaction key]`) that the send-queue observer turns into `interaction.txt`.
+(0xA51: `[u32 who][u32 target][u32 interaction key]`) that the `ClientRequest::SendPacket` hook turns into `interaction.txt`.
 The item's key is swallowed on release (the native item fires on release), so the native action never runs.
 
 ## Lip movement
