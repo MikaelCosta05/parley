@@ -31,6 +31,10 @@ Fixes:
 - Parley's own prompt is pinned at the NPC's chest instead of around the knees (where BSX can read the camera).
 - A very long condition or action in a pack is reported as unreadable instead of being able to stop the engine;
   the engine is split into modules (`bsx/parley/lib/`), since BSX reads at most 64 KiB per file.
+- The first voiced line of a session no longer starts about 4 seconds late: Parley wakes the system's sound output
+  once the game window is up.
+- With a controller connected but not in use, opening a conversation no longer switches the game's button icons to
+  the controller's; Parley only hides the controller from the game while it is being used in the dialogue.
 
 For players:
 

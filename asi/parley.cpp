@@ -826,7 +826,14 @@ DWORD WINAPI PadGetState(DWORD index, XINPUT_STATE* state) {
         p.stick = stick;
         p.hidden |= buttons;
         p.triggersHidden = g.bLeftTrigger > XINPUT_GAMEPAD_TRIGGER_THRESHOLD || g.bRightTrigger > XINPUT_GAMEPAD_TRIGGER_THRESHOLD;
-        memset(&g, 0, sizeof g);   // neutral for the game
+        // Neutral for the game only when the controller is really in use: a resting controller (stick noise inside the
+        // dead zones) passes as it is, because a jump to exact zeros makes the game switch its prompts to controller
+        // icons as if the player had picked it up.
+        auto outside = [](SHORT v, SHORT deadZone) { return v > deadZone || v < -deadZone; };
+        const bool inUse = buttons || p.triggersHidden ||
+                           outside(g.sThumbLX, XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE) || outside(g.sThumbLY, XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE) ||
+                           outside(g.sThumbRX, XINPUT_GAMEPAD_RIGHT_THUMB_DEADZONE) || outside(g.sThumbRY, XINPUT_GAMEPAD_RIGHT_THUMB_DEADZONE);
+        if (inUse) memset(&g, 0, sizeof g);
         return r;
     }
     p.stick = 0;
@@ -1692,6 +1699,21 @@ std::wstring FindVoice(const std::wstring& relative) {
 }
 
 // Plays a PCM WAV at the given volume; returns its duration in ms (0 if it did not play).
+// The first PlaySound of the process starts Windows audio, which can take seconds (seen: 4 s), and it ran on the
+// first pack voice, holding the dialogue back. Played once at start: 20 ms of silence (16-bit mono, 8 kHz).
+void WarmUpAudio() {
+    static uint8_t wav[44 + 320] = {};
+    const uint32_t dataSize = 320, riffSize = 36 + dataSize, fmtSize = 16, rate = 8000, byteRate = 16000;
+    const uint16_t pcm = 1, channels = 1, align = 2, bits = 16;
+    memcpy(wav, "RIFF", 4); memcpy(wav + 4, &riffSize, 4); memcpy(wav + 8, "WAVEfmt ", 8);
+    memcpy(wav + 16, &fmtSize, 4); memcpy(wav + 20, &pcm, 2); memcpy(wav + 22, &channels, 2);
+    memcpy(wav + 24, &rate, 4); memcpy(wav + 28, &byteRate, 4); memcpy(wav + 32, &align, 2); memcpy(wav + 34, &bits, 2);
+    memcpy(wav + 36, "data", 4); memcpy(wav + 40, &dataSize, 4);
+    const DWORD t0 = GetTickCount();
+    PlaySoundW(reinterpret_cast<LPCWSTR>(wav), nullptr, SND_MEMORY | SND_ASYNC | SND_NODEFAULT);
+    Log(L"audio: ready in %lu ms", GetTickCount() - t0);
+}
+
 unsigned PlayVoice(const std::wstring& path, float volume) {
     FILE* f = _wfopen(path.c_str(), L"rb");
     if (!f) return 0;
@@ -2097,6 +2119,7 @@ DWORD WINAPI Worker(LPVOID) {
             if (!wcscmp(cls, L"WindowsLauncherClassName") || GetTickCount() - started > 30000 || g_testMode) {
                 resolved = true;
                 ResolveNative();
+                WarmUpAudio();
                 if (g_speechOn)
                     if (const wchar_t* m = speech::Enable()) Log(L"%ls", m);
                 if (g_cfg.gamepad) {

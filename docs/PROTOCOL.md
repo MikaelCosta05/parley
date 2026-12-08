@@ -54,8 +54,9 @@ The engine stops writing those two files when it sees `native=0`.
 ## Controllers
 
 Parley.asi points the game's `XInputGetState` import at its own function. While the dialogue is open it turns the
-controller into dialogue keys (`WM_PARLEY_KEY`) and hands the game a neutral state; buttons pressed during the
-dialogue stay hidden from the game until released. In test mode the state of controller 0 comes from
+controller into dialogue keys (`WM_PARLEY_KEY`) and, while a button, trigger or stick is in use, hands the game a
+neutral state; an idle controller passes through untouched, so the game keeps its keyboard or controller icons as
+they were. Buttons pressed during the dialogue stay hidden from the game until released. In test mode the state of controller 0 comes from
 `data\test_pad.txt` (`<buttons hex> <left stick y>`).
 
 ## Talk option
