@@ -52,6 +52,7 @@ BSX's safe tier).
 1. Extract the main archive (`Parley-0.6.0.zip`) into the game folder (the one with `bin64`). It installs:
    - `bin64\Parley.asi`
    - `bin64\BSX\scripts\parley\` (the engine)
+   - `bin64\CDAL\packs\parley\` (where CDAL finds the game features Parley uses)
    - `bin64\Parley\` (packs folder with an example pack, and the docs; `Parley.ini` is created on
      first start)
    - `mods\Parley - Base\` ("Talk only") and `mods\Parley - Monk\` (the example pack's data mod)
