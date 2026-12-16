@@ -143,7 +143,7 @@ test('unknown gestures, dialogue types, mouth items, stance', () => {
 
 test('texts that are neither a string nor a language table', () => {
   const d = base();
-  d.nodes.start.text = ['a', 'b'];
+  d.nodes.start.text = true;
   d.nodes.two.text = { en: 'ok', 'pt-BR': 5 };
   d.exit_text = {};
   d.title = ['Hernand', 'Mill'];
@@ -206,4 +206,30 @@ test('every issue has a path and a readable location', () => {
   }
   assert.equal(L.describePath(['nodes', 'start', 'variants', 0, 'options', 2, 'goto']), 'Node "start" › variant 1 › option 3 › goto');
   assert.equal(L.describePath(['topics', 0, 'goto']), 'Topic 1 › goto');
+});
+
+test('pages: lists of texts and of language tables, voice and gesture lists, long and empty pages', () => {
+  const d = base();
+  d.nodes.start.text = ['One.', { en: 'Two.', 'pt-BR': 'Dois.' }, 'Three.'];
+  d.nodes.start.voice = ['voice/1.wav', '', { en: 'voice/en3.wav' }];
+  d.nodes.start.gesture = ['wave', '', 'point'];
+  d.nodes.two.text = { en: ['A', 'B'], 'pt-BR': ['A', 'B', 'C'] };
+  d.nodes.two.voice = { en: ['voice/a.wav', 'voice/b.wav'] };
+  d.continue_text = { en: 'More...', 'pt-BR': 'Mais...' };
+  assert.deepEqual(check(d).warnings, [], 'pages are valid');
+  d.nodes.start.voice = ['voice/1.wav', '', '', 'voice/4.wav'];
+  d.nodes.start.gesture = ['wave', 'wavee'];
+  d.nodes.two.text = 'x '.repeat(200);
+  d.nodes.three = { text: [], options: [{ text: 'Back', goto: 'start' }] };
+  d.nodes.two.options.push({ text: 'Three', goto: 'three' });
+  const r = check(d);
+  const w = r.warnings.map((i) => i.code + ':' + i.path.join('/'));
+  assert.ok(w.includes('pages-extra:nodes/start/voice'), 'more voices than pages');
+  assert.ok(w.includes('gesture:nodes/start/gesture/1'), 'unknown gesture inside the list');
+  assert.ok(w.includes('text-long:nodes/two/text'), 'a line too long for the window');
+  assert.ok(w.includes('pages-empty:nodes/three/text'), 'an empty list of pages');
+  const long = r.warnings.find((i) => i.code === 'text-long');
+  assert.equal(long.params.n, 400);
+  assert.equal(long.params.max, L.LONG_PAGE);
+  assert.equal(L.textWidth('日本語'), 6, 'Chinese, Japanese and Korean characters count as two');
 });

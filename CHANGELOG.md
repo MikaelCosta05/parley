@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.7.0
+
+For pack authors (all additions; packs made for 0.6 keep working):
+
+- **Pages for long lines.** A node's `text` can be a list: Parley shows one page at a time with a single
+  "(Continue)" option (`continue_text` changes it, in any language) and the node's options on the last page. `voice`
+  and `gesture` can be lists too, one entry per page. Going back to the node shows its last page. Other scripts get a
+  `parley.page` event, and `parley.api.status` gives `page` and `pages`.
+- The pack report warns about a line too long for the dialogue window (about 350 characters on a 16:9 screen, five
+  lines), about more voices or gestures than pages, and about an empty list of pages; it also checks the voice files
+  named in lists.
+- Pack editor: **Split into pages** on any line, a block per page with its own text, voice and gesture, a pages badge
+  on the graph cards, and the preview plays the pages like the game.
+
 ## 0.6.0
 
 For pack authors (all additions; packs made for 0.5 keep working):

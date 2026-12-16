@@ -102,6 +102,12 @@ local DEFAULT_TALK = {
     en = "Talk", ["pt-BR"] = "Conversar", ["pt-PT"] = "Conversar", es = "Hablar", ["es-419"] = "Hablar",
     fr = "Parler", de = "Sprechen", it = "Parla", pl = "Rozmawiaj", ru = "Поговорить", tr = "Konuş", ja = "話す",
     ko = "대화하기", ["zh-CN"] = "交谈", ["zh-TW"] = "交談", ar = "تحدث"}
+-- The single option on every page of a node but the last ("text" as a list; the pack's continue_text replaces it).
+local DEFAULT_CONTINUE = {
+    en = "(Continue)", ["pt-BR"] = "(Continuar)", ["pt-PT"] = "(Continuar)", es = "(Continuar)",
+    ["es-419"] = "(Continuar)", fr = "(Continuer)", de = "(Weiter)", it = "(Continua)", pl = "(Dalej)",
+    ru = "(Далее)", tr = "(Devam)", ja = "（続ける）", ko = "(계속)", ["zh-CN"] = "（继续）", ["zh-TW"] = "（繼續）",
+    ar = "(متابعة)"}
 
 return {DIALOG_TYPES = DIALOG_TYPES, AI_EVENTS = AI_EVENTS, GESTURES = GESTURES,
-        DEFAULT_GOODBYE = DEFAULT_GOODBYE, DEFAULT_TALK = DEFAULT_TALK}
+        DEFAULT_GOODBYE = DEFAULT_GOODBYE, DEFAULT_TALK = DEFAULT_TALK, DEFAULT_CONTINUE = DEFAULT_CONTINUE}

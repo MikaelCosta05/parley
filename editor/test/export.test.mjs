@@ -277,3 +277,15 @@ test('a whole exported mod reads back in Python', { skip: (!python || !monkText)
   assert.deepEqual(r.files.map((f) => f.name), plan.files.map((f) => f.path));
   assert.equal(r.files[0].sha, await sha(new TextEncoder().encode(L.serializePack(data))));
 });
+
+test('voice files of pages: lists, language tables of lists, lists of language tables', () => {
+  const data = { npcs: ['N'], nodes: {
+    a: { text: ['1', '2', '3'], voice: ['voice/a1.wav', '', 'voice/a3.wav'] },
+    b: { text: { en: ['1', '2'] }, voice: { en: ['voice/b_en1.wav', 'voice/b_en2.wav'], de: ['voice/b_de1.wav'] } },
+    c: { text: ['1', '2'], voice: [{ en: 'voice/c_en.wav', fr: 'voice/c_fr.wav' }, 'voice/c2.wav'] }
+  } };
+  assert.deepEqual(E.voicePaths(data).map((v) => v.value), ['voice/a1.wav', 'voice/a3.wav', 'voice/b_en1.wav', 'voice/b_en2.wav',
+    'voice/b_de1.wav', 'voice/c_en.wav', 'voice/c_fr.wav', 'voice/c2.wav']);
+  assert.deepEqual(E.voicePaths(data)[1].path, ['nodes', 'a', 'voice', 2]);
+  assert.deepEqual(E.voicePaths(data)[4].path, ['nodes', 'b', 'voice', 'de', 0]);
+});

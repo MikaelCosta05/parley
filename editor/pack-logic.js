@@ -563,6 +563,41 @@
     fr: 'Au revoir.', de: 'Auf Wiedersehen.', it: 'Arrivederci.', pl: 'Do widzenia.', ru: 'До свидания.',
     tr: 'Hoşça kal.', ja: 'さようなら。', ko: '안녕히 계세요.', 'zh-CN': '再见。', 'zh-TW': '再見。',
     ar: 'وداعًا.' };
+  // The single option on every page of a node but the last, when a pack sets no continue_text (lib/tables.lua).
+  var DEFAULT_CONTINUE = {
+    en: '(Continue)', 'pt-BR': '(Continuar)', 'pt-PT': '(Continuar)', es: '(Continuar)', 'es-419': '(Continuar)',
+    fr: '(Continuer)', de: '(Weiter)', it: '(Continua)', pl: '(Dalej)', ru: '(Далее)', tr: '(Devam)',
+    ja: '（続ける）', ko: '(계속)', 'zh-CN': '（继续）', 'zh-TW': '（繼續）', ar: '(متابعة)' };
+
+  // main.lua: pagesOf. A node's "text" as pages in a language: a list (each entry may be a language table; a language
+  // table may hold the list), else a single page.
+  function pageTexts(v, lang) {
+    var t = localize(v, lang);
+    if (!Array.isArray(t)) return [t === undefined || t === null ? '' : luaToString(t)];
+    var n = t.indexOf(null) >= 0 ? t.indexOf(null) : t.length;   // ipairs stops at nil
+    var out = [];
+    for (var i = 0; i < n; i++) { var p = localize(t[i], lang); out.push(p === undefined || p === null ? '' : luaToString(p)); }
+    if (!out.length) out.push('');
+    return out;
+  }
+  // main.lua: pageItem. The entry of page i (1-based) of a value already picked for the language: a list gives one
+  // entry per page, a single value belongs to the first page.
+  function pageItem(v, i) {
+    if (Array.isArray(v)) return v[i - 1];
+    return i === 1 ? v : undefined;
+  }
+  // lib/check.lua: textWidth and LONG_PAGE. Roughly how wide a text is in the dialogue window, in Latin characters (a
+  // character of three or four UTF-8 bytes counts as two); the window shows about LONG_PAGE (5 lines at 16:9).
+  var LONG_PAGE = 350;
+  function textWidth(s) {
+    var n = 0;
+    for (var i = 0; i < s.length; i++) {
+      var c = s.charCodeAt(i);
+      if (c >= 0xD800 && c <= 0xDBFF) { n += 2; i++; } else n += c >= 0x800 ? 2 : 1;
+    }
+    return n;
+  }
+
   // The exit option's text for the check's notes: the pack's exit_text, else the default, in the interface language
   // (the closest guess at the game's language the editor has).
   function exitTextShown(data) {
@@ -620,7 +655,7 @@
   // ---------------------------------------------------------------------------------------------------------------
   var FIELDS = {
     pack: ['format', 'npcs', 'display_name', 'title', 'nodes', 'entry', 'topics', 'priority', 'ctrl_menu', 'prompt',
-           'exit_text', 'stance', 'volume', 'mouth', 'on_approach', 'after_combat'],
+           'exit_text', 'continue_text', 'stance', 'volume', 'mouth', 'on_approach', 'after_combat'],
     node: ['text', 'voice', 'hub', 'volume', 'mouth', 'native_line', 'gesture', 'do', 'variants', 'options'],
     variant: ['if', 'text', 'voice', 'volume', 'mouth', 'native_line', 'gesture', 'do', 'options'],
     option: ['text', 'if', 'do', 'goto', 'end'],
@@ -963,15 +998,73 @@
       warn(path, 'chk.textType', { what: what, type: typeName(v) }, { code: 'text-type' });
     }
 
-    function checkVoice(v, path) {
+    // lib/check.lua: checkPages. A node's "text": a text, a language table, or pages (a list of texts or language
+    // tables; a language table may hold a list). Returns the number of pages (the most of any language).
+    function checkPagesValue(v, path, what) {
+      function one(s, p) {
+        if (typeof s === 'string' && textWidth(s) > LONG_PAGE) warn(p, 'chk.textLong', { what: what, n: textWidth(s), max: LONG_PAGE }, { code: 'text-long' });
+      }
+      function list(t, p) {
+        if (!t.length) warn(p, 'chk.pagesEmpty', { what: what }, { code: 'pages-empty' });
+        var n = t.indexOf(null) >= 0 ? t.indexOf(null) : t.length;
+        for (var i = 0; i < n; i++) {
+          var x = t[i], pp = p.concat([i]);
+          if (isObj(x)) {
+            checkTextValue(x, pp, what);
+            orderedKeys(x).forEach(function (k) { one(x[k], pp.concat([k])); });
+          } else if (typeof x !== 'string' && typeof x !== 'number') {
+            warn(pp, 'chk.pageType', { what: what, n: i + 1, type: typeName(x) }, { code: 'text-type' });
+          } else one(x, pp);
+        }
+        return Math.max(n, 1);
+      }
+      if (Array.isArray(v)) return list(v, path);
+      if (isObj(v)) {
+        var most = 1, keys = orderedKeys(v);
+        if (!keys.length) { warn(path, 'chk.langEmpty', { what: what }, { code: 'lang-empty' }); return 1; }
+        keys.forEach(function (k) {
+          var x = v[k];
+          if (!k.trim()) warn(path.concat([k]), 'chk.langCode', { what: what }, { code: 'lang-code' });
+          if (Array.isArray(x)) most = Math.max(most, list(x, path.concat([k])));
+          else if (typeof x !== 'string') warn(path.concat([k]), 'chk.langValue', { what: what, code: k, type: typeName(x) }, { code: 'text-type' });
+          else one(x, path.concat([k]));
+        });
+        return most;
+      }
+      checkTextValue(v, path, what);
+      one(v, path);
+      return 1;
+    }
+
+    // lib/check.lua: checkPerPage. A list in "voice" or "gesture" with more entries than the node has pages.
+    function checkPerPageCount(list, pages, field, path) {
+      if (list.length > pages) warn(path, 'chk.pagesExtra', { field: field, n: list.length, pages: pages }, { code: 'pages-extra' });
+    }
+
+    // pages: the node's number of pages (a node or variant), so "voice" may be a list; undefined elsewhere.
+    function checkVoice(v, path, pages) {
       if (v === undefined) return;
       var files = [];
+      function fromList(t, p) {
+        checkPerPageCount(t, pages, 'voice', p);
+        t.forEach(function (x, i) {
+          if (x === '' || x === false || x === null) return;
+          if (typeof x === 'string') files.push([x, p.concat([i])]);
+          else if (isObj(x)) orderedKeys(x).forEach(function (k) {
+            if (typeof x[k] === 'string') files.push([x[k], p.concat([i, k])]);
+            else warn(p.concat([i, k]), 'chk.voiceLangValue', { code: k, type: typeName(x[k]) }, { code: 'voice-type' });
+          });
+          else warn(p.concat([i]), 'chk.voiceType', { type: typeName(x) }, { code: 'voice-type' });
+        });
+      }
       if (typeof v === 'string') files.push([v, path]);
+      else if (pages !== undefined && Array.isArray(v)) fromList(v, path);
       else if (isObj(v)) {
         var keys = orderedKeys(v);
         if (!keys.length) warn(path, 'chk.voiceLangEmpty', null, { code: 'lang-empty' });
         keys.forEach(function (k) {
           if (typeof v[k] === 'string') files.push([v[k], path.concat([k])]);
+          else if (pages !== undefined && Array.isArray(v[k])) fromList(v[k], path.concat([k]));
           else warn(path.concat([k]), 'chk.voiceLangValue', { code: k, type: typeName(v[k]) }, { code: 'voice-type' });
         });
       } else { warn(path, 'chk.voiceType', { type: typeName(v) }, { code: 'voice-type' }); return; }
@@ -1145,14 +1238,17 @@
     }
 
     function checkLineFields(obj, path, isNode) {
-      checkTextValue(obj.text, path.concat(['text']), T(isNode ? 'what.nodeText' : 'what.variantText'));
-      checkVoice(obj.voice, path.concat(['voice']));
+      var pages = checkPagesValue(obj.text, path.concat(['text']), T(isNode ? 'what.nodeText' : 'what.variantText'));
+      checkVoice(obj.voice, path.concat(['voice']), pages);
       checkVolume(obj.volume, path.concat(['volume']));
       checkMouth(obj.mouth, path.concat(['mouth']));
       checkNativeLine(obj.native_line, path.concat(['native_line']));
       if (obj.native_line !== undefined && obj.native_line !== false && luaTruthy(obj.voice))
         note(path.concat(['native_line']), 'chk.nativeWithVoice', null, { code: 'native-voice' });
-      checkGesture(obj.gesture, path.concat(['gesture']), 'gesture');
+      if (Array.isArray(obj.gesture)) {
+        checkPerPageCount(obj.gesture, pages, 'gesture', path.concat(['gesture']));
+        obj.gesture.forEach(function (g, i) { if (g !== '') checkGesture(g, path.concat(['gesture', i]), 'gesture'); });
+      } else checkGesture(obj.gesture, path.concat(['gesture']), 'gesture');
       checkActionsValue(obj['do'], path.concat(['do']));
     }
 
@@ -1162,6 +1258,7 @@
     checkTextValue(data.display_name, ['display_name'], '"display_name"');
     checkTextValue(data.title, ['title'], '"title"', true);
     checkTextValue(data.exit_text, ['exit_text'], '"exit_text"');
+    checkTextValue(data.continue_text, ['continue_text'], '"continue_text"');
     if (hasOwn(data, 'prompt') && typeof data.prompt !== 'boolean') checkTextValue(data.prompt, ['prompt'], '"prompt"');
     if (hasOwn(data, 'priority') && luaToNumber(data.priority) === null) warn(['priority'], 'chk.priorityType', { type: typeName(data.priority) }, { code: 'priority' });
     if (hasOwn(data, 'ctrl_menu') && typeof data.ctrl_menu !== 'boolean') warn(['ctrl_menu'], 'chk.ctrlMenuType', { type: typeName(data.ctrl_menu) }, { code: 'ctrl_menu' });
@@ -1306,8 +1403,12 @@
 
     // ---- summary
     var langs = {};
-    function collectLangs(v) { if (isObj(v)) orderedKeys(v).forEach(function (k) { langs[k] = (langs[k] || 0) + 1; }); }
+    function collectLangs(v) {
+      if (isObj(v)) orderedKeys(v).forEach(function (k) { langs[k] = (langs[k] || 0) + 1; });
+      else if (Array.isArray(v)) v.forEach(function (x) { if (isObj(x)) collectLangs(x); });   // pages
+    }
     collectLangs(data.display_name); collectLangs(data.title); collectLangs(data.exit_text); collectLangs(data.prompt);
+    collectLangs(data.continue_text);
     var textCount = 0;
     function countText(v) { if (v !== undefined) { textCount++; collectLangs(v); } }
     nodeNames.forEach(function (name) {
@@ -1394,7 +1495,7 @@
   //   lastVariant: {}                 kept between conversations, like main.lua
   //   forceVariant: {"pack/node": i}  0-based variant, or -1 for the node without variants (editor only)
   // }
-  // Mirrors main.lua 0.6.0: buildIndex, npcField, openConversation, showNode, buildOptions, resolve, readChoice, close.
+  // Mirrors main.lua 0.7.0: buildIndex, npcField, openConversation, showNode, buildOptions, resolve, readChoice, close.
   function createConversation(opts) {
     var randomInt = opts.randomInt || function (n) { return 1 + Math.floor(Math.random() * n); };
     var V = opts.variables || makeVariables();
@@ -1439,6 +1540,8 @@
     }
     var exitRaw = npcField('exit_text');
     var exitValue = luaTruthy(exitRaw) ? exitRaw : DEFAULT_GOODBYE;
+    var continueRaw = npcField('continue_text');
+    var continueValue = luaTruthy(continueRaw) ? continueRaw : DEFAULT_CONTINUE;
 
     // The conversation's main pack, or the plain hub of an NPC with add-on packs only.
     var plainHub = { name: '@hub', virtual: true, data: { nodes: { '@hub': { text: '', options: [{ topics: true }, { text: exitValue, end: true }] } }, npcs: [] } };
@@ -1596,40 +1699,68 @@
       var hub = isHub(pack, name);
       if (hub) st.lastHub = { pack: pack, name: name };
       var options = buildOptions(pack, node, hub);
-      var text = tr(node.text);
-      var cur = { pack: pack.virtual ? null : pack.name, node: name, key: key, virtual: !!pack.virtual,
-                  text: text === undefined || text === null ? '' : luaToString(text), textHidden: false, data: node,
+      // Pages ("text" as a list): a new node starts at its first page, going back shows its last page (with the options).
+      var pages = pageTexts(node.text, textLang);
+      var page = back >= 0 ? pages.length : 1;
+      var cur = { pack: pack.virtual ? null : pack.name, packRef: pack, node: name, key: key, virtual: !!pack.virtual,
+                  text: pages[page - 1], textHidden: false, data: node,
                   voice: null, nativeLine: null, gesture: null, back: back >= 0, isHub: hub, options: options,
+                  allOptions: options, page: page, pages: pages.length,
                   variant: pv && pv.index !== null ? pv.index : null };
+      pageOptions(cur);
       if (back >= 0) {
         log('node', T('log.nodeBack', { node: pack.virtual ? T('log.plainHubName') : pack.name + ' › ' + name }), { pack: cur.pack, node: name, back: true });
       } else {
         st.path.push({ pack: pack, name: name, key: key });
         log('node', pack.virtual ? T('log.plainHub') : pack.name + ' › ' + name, { pack: cur.pack, node: name });
-        var voice = localize(node.voice, voiceLang);
-        if (typeof voice === 'string' && voice !== '') {
-          var m = mouthTypes(pack.data, node);
-          var vol = luaToNumber(luaTruthy(node.volume) ? node.volume : pack.data.volume);
-          cur.voice = voice;
-          log('voice', T('log.voice', { file: pack.name + '/' + voice, mouth: m.value === '-' ? T('log.mouthOff') : m.value, volume: (vol === null ? 1 : vol).toFixed(2) }), { pack: pack.name, file: voice });
-        } else if (node.native_line !== undefined && node.native_line !== null && node.native_line !== false) {
-          var r = resolveDialogType(node.native_line);
-          if (!native) log('native', T('log.nativeOff', { name: luaToString(node.native_line) }));
-          else if (!r.ok) log('warn', T('log.nativeUnknown', { name: r.name }));
-          else {
-            cur.nativeLine = r.name || DIALOG_TYPE_NAMES[r.number] || String(r.number);
-            cur.textHidden = true;
-            log('native', T('log.native', { name: cur.nativeLine, n: r.number }));
-          }
-        }
-        if (node.gesture !== undefined && node.gesture !== null && node.gesture !== false) {
-          var g = resolveGesture(node.gesture);
-          if (!native) log('gesture', T('log.gestureOff', { name: luaToString(node.gesture) }));
-          else if (g.kind === 'unknown') log('warn', T('log.gestureUnknown', { name: luaToString(node.gesture) }));
-          else { cur.gesture = g.event; log('gesture', luaToString(node.gesture) + (g.event !== luaToString(node.gesture) ? ' (' + g.event + ')' : '')); }
-        }
+        speakPage(cur);
       }
       st.current = cur;
+    }
+
+    // The options of the page shown: on a page before the last, the single continue option; else the node's own.
+    function pageOptions(cur) {
+      cur.options = cur.page < cur.pages ? [{ pack: cur.packRef, opt: { text: continueValue }, kind: 'continue', index: -1 }] : cur.allOptions;
+    }
+
+    // main.lua: speakPage. The voice of the page shown (or, on the first page only, the native line) and its gesture.
+    function speakPage(cur) {
+      var pack = cur.packRef, node = cur.data, i = cur.page;
+      cur.voice = null; cur.nativeLine = null; cur.gesture = null; cur.textHidden = false;
+      var voice = localize(pageItem(localize(node.voice, voiceLang), i), voiceLang);
+      if (typeof voice === 'string' && voice !== '') {
+        var m = mouthTypes(pack.data, node);
+        var vol = luaToNumber(luaTruthy(node.volume) ? node.volume : pack.data.volume);
+        cur.voice = voice;
+        log('voice', T('log.voice', { file: pack.name + '/' + voice, mouth: m.value === '-' ? T('log.mouthOff') : m.value, volume: (vol === null ? 1 : vol).toFixed(2) }), { pack: pack.name, file: voice });
+      } else if (i === 1 && node.native_line !== undefined && node.native_line !== null && node.native_line !== false) {
+        var r = resolveDialogType(node.native_line);
+        if (!native) log('native', T('log.nativeOff', { name: luaToString(node.native_line) }));
+        else if (!r.ok) log('warn', T('log.nativeUnknown', { name: r.name }));
+        else {
+          cur.nativeLine = r.name || DIALOG_TYPE_NAMES[r.number] || String(r.number);
+          cur.textHidden = true;
+          log('native', T('log.native', { name: cur.nativeLine, n: r.number }));
+        }
+      }
+      var gs = pageItem(node.gesture, i);
+      if (gs !== undefined && gs !== null && gs !== false && gs !== '') {
+        var g = resolveGesture(gs);
+        if (!native) log('gesture', T('log.gestureOff', { name: luaToString(gs) }));
+        else if (g.kind === 'unknown') log('warn', T('log.gestureUnknown', { name: luaToString(gs) }));
+        else { cur.gesture = g.event; log('gesture', luaToString(gs) + (g.event !== luaToString(gs) ? ' (' + g.event + ')' : '')); }
+      }
+    }
+
+    // main.lua: nextPage. The player picked the continue option.
+    function nextPage() {
+      var cur = st.current;
+      cur.page++;
+      cur.back = false;
+      cur.text = pageTexts(cur.data.text, textLang)[cur.page - 1] || '';
+      log('page', T('log.page', { n: cur.page, total: cur.pages }), { pack: cur.pack, node: cur.node, page: cur.page });
+      speakPage(cur);
+      pageOptions(cur);
     }
 
     var api = {
@@ -1642,12 +1773,12 @@
       get voiceLang() { return voiceLang; },
       // The game re-reads the language for every screen; the preview can switch it in the middle.
       setLanguages: function (text, voice) { textLang = text || 'en'; voiceLang = voice || textLang; return api; },
-      // The current line in the current text language ('' while a native line speaks).
+      // The current line (the page shown) in the current text language.
       currentText: function () {
         var c = st.current;
         if (!c) return '';
-        var t = tr(c.data.text);
-        return t === undefined || t === null ? '' : luaToString(t);
+        var pages = pageTexts(c.data.text, textLang);
+        return pages[Math.min(c.page || 1, pages.length) - 1];
       },
       // openConversation (startTarget: parley.api.open's node, which replaces the entry rules)
       start: function (startTarget) {
@@ -1702,6 +1833,7 @@
       choose: function (n) {
         if (!st.open || !st.current) return api;
         if (n === 0) { close('exit'); return api; }
+        if (st.current.page < st.current.pages) { nextPage(); return api; }
         var entry = st.current.options[n - 1];
         if (!entry) return api;
         var o = entry.opt, pack = entry.pack;
@@ -1732,6 +1864,14 @@
     return s.length > n ? s.slice(0, n - 1).replace(/\s+\S*$/, '') + '…' : s;
   }
 
+  // Does a "voice" value name any file (a text, or a text inside its language table or list of pages)?
+  function namesVoice(v) {
+    if (typeof v === 'string') return v !== '';
+    if (Array.isArray(v)) return v.some(namesVoice);
+    if (isObj(v)) return Object.keys(v).some(function (k) { return namesVoice(v[k]); });
+    return false;
+  }
+
   function graphModel(data, opts) {
     opts = opts || {};
     var packName = opts.packName || 'my_pack', lang = opts.lang;
@@ -1758,7 +1898,7 @@
     var cards = orderedKeys(nodes).map(function (name) {
       var node = nodes[name];
       if (!isObj(node)) return { id: name, name: name, invalid: true, text: '', rows: [], hub: false };
-      var t = localize(node.text, lang);
+      var pg = pageTexts(node.text, lang);
       var rows = optionRows(node.options).map(function (r) { r.list = ['options']; return r; });
       if (Array.isArray(node.variants)) node.variants.forEach(function (v, vi) {
         if (isObj(v) && Array.isArray(v.options)) {
@@ -1766,11 +1906,11 @@
           optionRows(v.options).forEach(function (r) { r.list = ['variants', vi, 'options']; rows.push(r); });
         }
       });
-      var tx = t === undefined ? '' : luaToString(t);
+      var tx = pg[0];
       if (!tx && node.native_line !== undefined && node.native_line !== false) tx = '[native line ' + luaToString(node.native_line) + ']';
       return { id: name, name: name, text: snippet(tx, 90), hub: name === hubName, rows: rows,
-               variants: Array.isArray(node.variants) ? node.variants.length : 0,
-               voice: luaTruthy(node.voice), native: luaTruthy(node.native_line) };
+               variants: Array.isArray(node.variants) ? node.variants.length : 0, pages: pg.length,
+               voice: namesVoice(node.voice), native: luaTruthy(node.native_line) };
     });
     var entryRows = [];
     if (hasOwn(nodes, 'start')) entryRows.push({ kind: 'option', label: 'Start (default)', target: { kind: 'node', name: 'start' }, implicit: true });
@@ -1910,7 +2050,8 @@
     // conditions, actions, variables
     luaToNumber: luaToNumber, luaToString: luaToString, parseCondition: parseCondition, parseAction: parseAction,
     evalCondition: evalCondition, runActions: runActions, saveKey: saveKey, makeVariables: makeVariables,
-    isVarName: isVarName, COMPARISONS: COMPARISONS, DEFAULT_GOODBYE: DEFAULT_GOODBYE,
+    isVarName: isVarName, COMPARISONS: COMPARISONS, DEFAULT_GOODBYE: DEFAULT_GOODBYE, DEFAULT_CONTINUE: DEFAULT_CONTINUE,
+    pageTexts: pageTexts, pageItem: pageItem, textWidth: textWidth, LONG_PAGE: LONG_PAGE,
     // languages
     LANGUAGE_CODES: LANGUAGE_CODES, pickLanguageKey: pickLanguageKey, localize: localize, langBase: langBase, byteCompare: byteCompare,
     isLanguageTable: isLanguageTable,

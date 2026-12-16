@@ -4,7 +4,7 @@ Skyrim-style conversations for Crimson Desert NPCs: a dialogue window with branc
 lip movement, gestures, per-save memory and conditions. Parley is a framework: the conversations come from
 **dialogue packs**, plain JSON files anyone can write.
 
-Author: **Mikael0** · Version **0.6.0** · Tested on game build **1.0.0.3850** (2.06.01)
+Author: **Mikael0** · Version **0.7.0** · Tested on game build **1.0.0.3850** (2.06.01)
 
 ## What Parley is, and what it is not
 
@@ -25,6 +25,7 @@ their usual menus and lines, and nothing new appears until a **dialogue pack** g
   conversation while it is open.
 - Branching dialogue with conditions, actions and variables saved per save game; greetings that vary with the time of
   day and with how long ago you last talked.
+- Long speeches split into **pages**, shown one after another with a "(Continue)" option, each with its own voice.
 - Several mods can add to the same NPC: one pack owns the conversation, others add **topics** to its main menu.
 - Texts and voices in several languages in one pack; Parley follows the game's language.
 - Packs reload live while the game runs: edit, save, talk again. Every load writes a **report** next to the pack
@@ -49,7 +50,7 @@ BSX's safe tier).
 
 ## Installation
 
-1. Extract the main archive (`Parley-0.6.0.zip`) into the game folder (the one with `bin64`). It installs:
+1. Extract the main archive (`Parley-0.7.0.zip`) into the game folder (the one with `bin64`). It installs:
    - `bin64\Parley.asi`
    - `bin64\BSX\scripts\parley\` (the engine)
    - `bin64\CDAL\packs\parley\` (where CDAL finds the game features Parley uses)

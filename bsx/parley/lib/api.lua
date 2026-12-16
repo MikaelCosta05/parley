@@ -30,7 +30,8 @@ local API = {
         local convo = c.convo()
         if not convo then return {ok = true, version = c.VERSION, open = false} end
         return {ok = true, version = c.VERSION, open = true, npc = convo.npc, pack = c.packName(convo.main),
-                node = convo.nodeName, node_pack = c.packName(convo.nodePack)}
+                node = convo.nodeName, node_pack = c.packName(convo.nodePack), page = convo.page or 1,
+                pages = convo.pages and #convo.pages or 1}
     end,
     open = function(data)
         if c.convo() then return {ok = false, reason = "a conversation is already open"} end

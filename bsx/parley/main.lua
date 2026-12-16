@@ -1,34 +1,17 @@
 -- Parley - NPC Dialogue Framework for Crimson Desert: the dialogue engine (BSX script, safe mode).
--- Author: Mikael0. Version 0.6.0.
+-- Author: Mikael0. Version 0.7.0.
 --
 -- Packs: data/packs/<pack>/dialogue.json, a compact copy that Parley.asi mirrors from bin64\Parley\packs\<pack>\
 -- (the voice files stay there and Parley.asi plays them). Pack format: docs/PACK_FORMAT.md.
 --
--- Files in data/ shared with Parley.asi (a BSX script can only read and write its own data/ folder):
---   screen.txt       engine -> ASI   what the dialogue window or Parley's prompt shows (key=value lines)
---   choice.txt       ASI -> engine   the player's answer: id=<screen id>, option=<1..n; 0 = left with Esc>
---   prompt_pos.txt   engine -> ASI   where Parley's prompt is pinned on screen: "x,y,visible" (0..1)
---   talk_key.txt     ASI -> engine   a talk key (Parley's prompt key or a "Talk" item key) was pressed and swallowed
---   interaction.txt  ASI -> engine   "<interaction key> <target key>" per line, seen in the game's send queue
---   speak.txt        engine -> ASI   native line: "actor_hex type param"
---   ai_event.txt     engine -> ASI   AI event (gesture): "actor_hex hash"
---   voice.txt        engine -> ASI   pack voice: "actor_hex types volume [x y z]", then "<pack>/<file>"
---   reload.txt       ASI -> engine   the packs changed: reload them
---   packs/<pack>/voices.txt  ASI -> engine   voice files of the pack that Parley.asi cannot play ("missing <file>",
---                                            "bad <file>: <why>")
---   packs/<pack>/report.txt  engine -> ASI   the pack report; Parley.asi copies it next to the pack's dialogue.json
---   asi_status.txt   ASI -> engine   Parley.asi version, game build, native features, prompt key, languages, debug keys
---   notice.txt       engine -> ASI   a short message for pack authors, shown on screen; "copy=<text>" also copies it
---   open.txt, gesture.txt            test triggers for pack authors (docs/PACK_FORMAT.md)
---   inspect.txt -> inspected.txt     inspect mode for pack authors: names of the NPCs the player targets
---   state.json                       engine state for automated tests, written only while test_mode.txt exists
--- BSX counts every file in data/ against a 4 MiB quota (one oversized log once shut the script down), so only small
--- command files are written here; the log goes to bsx.log.
+-- Parley.asi and the engine talk through small files in data/ (a BSX script can only read and write its own data/
+-- folder): the list is in docs/PROTOCOL.md. BSX counts every file in data/ against a 4 MiB quota (one oversized log
+-- once shut the script down), so only small command files are written here; the log goes to bsx.log.
 --
--- BSX bus: events "parley.started", "parley.node", "parley.choice" and "parley.end"; API "parley.api.status",
--- ".open", ".goto", ".close", ".get" and ".set" (docs/PACK_FORMAT.md, "For BSX scripts: events and the API").
+-- BSX bus: events "parley.started", "parley.node", "parley.page", "parley.choice" and "parley.end"; API
+-- "parley.api.*" (docs/PACK_FORMAT.md, "For BSX scripts: events and the API").
 
-local VERSION = "0.6.0"
+local VERSION = "0.7.0"
 local OPEN_RANGE = 4           -- m: Parley's own prompt (and its key) works within this range
 local TALK_RANGE = 5           -- m: the "Talk" item keys are armed within this range (the game's quick prompt
                                --    appears a little farther away than OPEN_RANGE)
@@ -285,7 +268,7 @@ end
 local gestureQueue, nextGestureAt = {}, 0
 local function gesture(event, actor)
     actor = actor or (convo and convo.actor) or (nearest and nearest.actor)
-    if event == nil or event == false or not hex(actor) or nativeOk == false then return false end
+    if event == nil or event == false or event == "" or not hex(actor) or nativeOk == false then return false end
     local h = gestureHash(event)
     if not h then log("gesture: unknown event \"" .. tostring(event) .. "\""); return false end
     gestureQueue[#gestureQueue + 1] = {line = hex(actor) .. " " .. string.format("%.0f", h), name = tostring(event)}
@@ -305,7 +288,8 @@ end
 -- own sound muted, only for their face animation, until the voice ends. "auto" lets the ASI pick the carriers; the
 -- pack's data mod makes sure those lines have a face animation for the voice of each pack NPC and blanks their text.
 -- "mouth" on the node or the pack changes the list (dialogue type numbers or names); false turns the mouth off.
--- "volume" (default 1) on the node or the pack. "voice" may be a language table (picked by the voice language).
+-- "volume" (default 1) on the node or the pack. "voice" may be a language table (picked by the voice language), and
+-- on a node with pages a list, one voice per page (see pageItem).
 local function mouthTypes(pack, node)
     if node.mouth == false or pack.mouth == false then return "-" end
     local m = node.mouth or pack.mouth or "auto"
@@ -328,9 +312,20 @@ local function mouthTypes(pack, node)
     return #out > 0 and table.concat(out, ",") or "auto"
 end
 
-local function playVoice(pack, node, actor)
+-- Pages: a node's "text" may be a list, shown one page at a time (see showNode). "voice" and "gesture" may then be
+-- lists too, one entry per page; a single voice or gesture belongs to the first page. A language table may hold a
+-- list, and a list may hold language tables. Returns the entry of page i (1 when nil) of a value already picked
+-- for the language.
+local function pageItem(v, i)
+    i = i or 1
+    if type(v) == "table" and not isLangTable(v) then return v[i] end
+    if i == 1 then return v end
+    return nil
+end
+
+local function playVoice(pack, node, actor, page)
     if type(node) ~= "table" then return false end
-    local voice = pick(node.voice, voiceLang)
+    local voice = pick(pageItem(pick(node.voice, voiceLang), page), voiceLang)
     if type(voice) ~= "string" or voice == "" then return false end
     actor = actor or (convo and convo.actor)
     local pos = ""
@@ -550,6 +545,7 @@ local function clean(s)
     return (s:gsub("[\r\n]", " "))
 end
 
+local DEFAULT_CONTINUE = TABLES.DEFAULT_CONTINUE   -- the option on a page before the last (Parley's own text)
 local currentPrompt = nil   -- "Key|Action" of Parley's own prompt while the window is closed, or nil
 local talkArmed = false     -- an NPC with the "Talk" item is in range: the ASI swallows the item's keys
 local screenRetry = nil     -- the last screen.txt write failed: the "open" to write again on the next update
@@ -561,7 +557,15 @@ local function writeScreen(open)
         local t = tr(npcField(info, "title"))
         if type(t) == "table" then t = table.concat(t, "|") end
         if t and t ~= "" then lines[#lines + 1] = "title=" .. clean(t) end
-        for _, o in ipairs(convo.options) do lines[#lines + 1] = "option=" .. clean(tr(o.opt.text)) end
+        local page, pages = convo.page or 1, convo.pages and #convo.pages or 1
+        if page < pages then
+            -- a page before the last: one option that shows the next page (page= is for Parley.asi, which may
+            -- ignore it)
+            lines[#lines + 1] = "option=" .. clean(tr(npcField(info, "continue_text") or DEFAULT_CONTINUE))
+        else
+            for _, o in ipairs(convo.options) do lines[#lines + 1] = "option=" .. clean(tr(o.opt.text)) end
+        end
+        if pages > 1 then lines[#lines + 1] = "page=" .. page .. "/" .. pages end
         lines[#lines + 1] = "talk_armed=0"
     else
         lines = {"id=" .. nextId, "open=0"}
@@ -729,6 +733,26 @@ local function goTo(ctx, target)
     showNode(pack, name)
 end
 
+-- The pages of a node: its "text" as a list of texts in the current language (one page when it is not a list).
+local function pagesOf(node)
+    local t = tr(node.text)
+    if type(t) ~= "table" then return {t} end
+    local pages = {}
+    for _, p in ipairs(t) do pages[#pages + 1] = tr(p) end
+    if #pages == 0 then pages[1] = "" end
+    return pages
+end
+
+-- Speaks page i of the node being shown: its voice (or, on the first page only, the native line) and its gesture.
+local function speakPage(pack, node, i)
+    if playVoice(pack, node, nil, i) then
+        -- own voice, with the mouth moved by muted native carriers; native_line is skipped
+    elseif i == 1 and speakNative(node.native_line) then
+        convo.text = nil   -- the game shows its own subtitle for the native line: no second one from Parley
+    end
+    gesture(pageItem(node.gesture, i))
+end
+
 showNode = function(pack, name)
     local base = pack.nodes[name]
     if type(base) ~= "table" then
@@ -738,7 +762,8 @@ showNode = function(pack, name)
     end
     -- The conversation path (as in Skyrim): going to a new node always speaks it (a freshly picked variant and its
     -- "do" actions); going back to a node already on the path (the previous one or any above it) only shows the same
-    -- text again, without voice, gesture or actions.
+    -- text again, without voice, gesture or actions. A node with pages starts at its first page; going back to it
+    -- shows its last page, the one with the options.
     local key = pack.name .. "/" .. name
     local back = nil
     for i, step in ipairs(convo.path) do
@@ -758,18 +783,26 @@ showNode = function(pack, name)
     local options = buildOptions(pack, node, hub)
     nextId = nextId + 1
     convo.id, convo.node, convo.nodeName, convo.nodePack, convo.options = nextId, node, name, pack, options
-    convo.text = tr(node.text)
+    convo.pages = pagesOf(node)
+    convo.page = back and #convo.pages or 1
+    convo.text = convo.pages[convo.page]
     if not back then
         convo.path[#convo.path + 1] = {pack = pack, name = name, key = key}
-        if playVoice(pack, node) then
-            -- own voice, with the mouth moved by muted native carriers; native_line is skipped
-        elseif speakNative(node.native_line) then
-            convo.text = nil   -- the game shows its own subtitle for the native line: no second one from Parley
-        end
-        gesture(node.gesture)
+        speakPage(pack, node, 1)
     end
     writeScreen(true)
     emit("parley.node", {pack = packName(pack), main_pack = packName(convo.main), npc = convo.npc, node = name})
+end
+
+-- The player picked the continue option of a page before the last: the next page, with its voice and gesture.
+local function nextPage()
+    nextId = nextId + 1
+    convo.id, convo.page = nextId, convo.page + 1
+    convo.text = convo.pages[convo.page]
+    speakPage(convo.nodePack, convo.node, convo.page)
+    writeScreen(true)
+    emit("parley.page", {pack = packName(convo.nodePack), main_pack = packName(convo.main), npc = convo.npc,
+                         node = convo.nodeName, page = convo.page, pages = #convo.pages})
 end
 
 -- The packs whose entry rules are tried, in order: by priority, the main pack first among equals, then by name.
@@ -839,6 +872,7 @@ local function readChoice()
     local n = tonumber(text:match("option=(%-?%d+)"))
     if id ~= convo.id or not n then return end
     if n == 0 then close("exit"); return end
+    if convo.pages and convo.page < #convo.pages then nextPage(); return end
     local entry = convo.options[n]
     if not entry then return end
     local o, pack = entry.opt, entry.pack
@@ -1003,14 +1037,15 @@ local function writeState()
     for _ in pairs(packs) do packCount = packCount + 1 end
     pcall(bsx.fs.write, "state.json", string.format(
         '{"version":"%s","clock":%s,"npc":%s,"distance":%s,"npc_pos":[%s,%s,%s],"npc_yaw":%s,"player":[%s,%s,%s],"player_yaw":%s,' ..
-        '"focus":%s,"controls":%s,"conversation":%s,"node":%s,"node_pack":%s,"packs":%d,"actor":%s,"language":"%s"}',
+        '"focus":%s,"controls":%s,"conversation":%s,"node":%s,"node_pack":%s,"page":%s,"packs":%d,"actor":%s,"language":"%s"}',
         VERSION, num(clock), nearest and ('"' .. nearest.name .. '"') or "null", num(nearest and nearest.distance),
         num(nearest and nearest.x), num(nearest and nearest.y), num(nearest and nearest.z),
         num(nearest and nearest.yaw), num(p and p.x), num(p and p.y), num(p and p.z), num(p and p.yaw_deg),
         targetedPackNpc() and "true" or "false", tostring(u and u.active_control_count or "null"),
         convo and "true" or "false", convo and ('"' .. tostring(convo.nodeName) .. '"') or "null",
         convo and convo.nodePack and ('"' .. tostring(convo.nodePack.name) .. '"') or "null",
-        packCount, nearest and hex(nearest.actor) and ('"' .. hex(nearest.actor) .. '"') or "null", textLang))
+        convo and tostring(convo.page or 1) or "null", packCount,
+        nearest and hex(nearest.actor) and ('"' .. hex(nearest.actor) .. '"') or "null", textLang))
 end
 
 -- ---- prompt position on screen -----------------------------------------------------------------------

@@ -47,7 +47,7 @@
 
 namespace {
 
-const char* const kVersion = "0.6.0";
+const char* const kVersion = "0.7.0";
 const wchar_t* const kWindowClass = L"ParleyDialogueWindow";
 const DWORD kLogLimit = 1024 * 1024;
 
@@ -1869,8 +1869,9 @@ std::string CompactJson(const std::string& s) {
     return r;
 }
 
-// The "voice" values of a pack (strings, or the strings of a language table) in its compacted JSON: a string key
-// "voice" is always followed by ':' (a string value never is).
+// The "voice" values of a pack in its compacted JSON: a string, or every string value inside a language table or a
+// list of pages (which may nest: a language table of lists, a list of language tables). In compacted JSON a key is
+// always followed by ':' and a string value never is.
 std::vector<std::string> VoiceValues(const std::string& j) {
     std::vector<std::string> out;
     auto readString = [&](size_t& p, std::string& s) {   // p on the opening quote; true if the string closed
@@ -1900,14 +1901,18 @@ std::vector<std::string> VoiceValues(const std::string& j) {
         i++;
         if (i < j.size() && j[i] == '"') {
             if (readString(i, value)) out.push_back(value);
-        } else if (i < j.size() && j[i] == '{') {
-            for (i++; i < j.size() && j[i] != '}';) {
-                if (j[i] != '"') { i++; continue; }
-                if (!readString(i, key)) return out;
-                if (i < j.size() && j[i] == ':' && i + 1 < j.size() && j[i + 1] == '"') {
-                    i++;
-                    if (readString(i, value)) out.push_back(value);
+        } else if (i < j.size() && (j[i] == '{' || j[i] == '[')) {
+            int depth = 0;
+            while (i < j.size()) {
+                const char c = j[i];
+                if (c == '"') {
+                    if (!readString(i, value)) return out;
+                    if (i >= j.size() || j[i] != ':') out.push_back(value);   // a value, not a key
+                    continue;
                 }
+                if (c == '{' || c == '[') depth++;
+                else if (c == '}' || c == ']') { if (--depth == 0) { i++; break; } }
+                i++;
             }
         }
     }

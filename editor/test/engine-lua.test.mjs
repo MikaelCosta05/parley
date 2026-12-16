@@ -40,6 +40,11 @@ test('dialogue types, AI events, gestures and default texts match lib/tables.lua
   const g = tablesLua.slice(tablesLua.indexOf('local DEFAULT_GOODBYE = {'), tablesLua.indexOf('local DEFAULT_TALK'));
   for (const m of g.matchAll(/(?:\["([\w-]+)"\]|(\w+)) = "([^"]*)"/g)) goodbye[m[1] || m[2]] = m[3];
   assert.deepEqual(goodbye, L.DEFAULT_GOODBYE);
+  const cont = {};
+  const ct = tablesLua.slice(tablesLua.indexOf('local DEFAULT_CONTINUE = {'), tablesLua.indexOf('return {', tablesLua.indexOf('local DEFAULT_CONTINUE')));
+  for (const m of ct.matchAll(/(?:\["([\w-]+)"\]|(\w+)) = "([^"]*)"/g)) cont[m[1] || m[2]] = m[3];
+  assert.deepEqual(cont, L.DEFAULT_CONTINUE);
+  assert.ok(checkLua.includes('local LONG_PAGE = ' + L.LONG_PAGE + ' '), 'the long-page limit matches lib/check.lua');
   const spec = readRepoFile('docs/PACK_FORMAT.md');
   if (spec) {
     const a = spec.slice(spec.indexOf('## Appendix A'), spec.indexOf('## Appendix B'));
@@ -270,6 +275,17 @@ const CHECK_PACKS = {
     stance: 'dance', on_approach: { voice: 'voice/hey.wav', 'if': 'x>', volumen: 1 }, after_combat: 'nope'
   },
   addon: { format: 1, npcs: [], nodes: { caravan: { text: 'Rumours.', options: [{ text: 'Ok', goto: '@hub' }] } } },
+  pages: {
+    format: 1, npcs: ['N'], continue_text: { en: 'More', 'pt-BR': 'Mais' },
+    nodes: {
+      start: { text: ['One.', { en: 'Two.', de: 'Zwei.' }, 'Three.'], voice: ['a.wav', '', 'c.wav', 'd.wav'], gesture: ['wave', 'wavee', ''],
+        options: [{ text: 'On', goto: 'lang' }] },
+      lang: { text: { en: ['A', 'B'], 'pt-BR': ['A', 'B', 'C'] }, voice: { en: ['a.wav', 'b.wav', 'c.wav'] }, gesture: ['point', 'thank', 'angry'],
+        options: [{ text: 'On', goto: 'long' }] },
+      long: { text: 'word '.repeat(80), variants: [{ text: ['短い', '長い'.repeat(200)], gesture: ['thank', 'thank', 'thank'] }], options: [{ text: 'On', goto: 'empty' }] },
+      empty: { text: [], options: [{ text: 'Back', goto: 'start' }] }
+    }
+  },
   addonRule: { format: 1, npcs: ['N'], entry: [{ goto: 'caravan' }], nodes: { caravan: { text: 'R', options: [{ text: 'Ok', goto: '@hub' }] } } }
 };
 
@@ -297,7 +313,7 @@ function engineReport(name, data) {
 
 // What both sides found, as comparable sets.
 function engineFindings(lines) {
-  const f = { unknownField: [], badCondition: [], badAction: [], reserved: [], missingGoto: [], unreachable: [], gesture: [], dialogType: [], noText: 0, gotoEnd: 0, gotoType: 0 };
+  const f = { unknownField: [], badCondition: [], badAction: [], reserved: [], missingGoto: [], unreachable: [], gesture: [], dialogType: [], noText: 0, gotoEnd: 0, gotoType: 0, longText: [], pagesExtra: [], pagesEmpty: 0 };
   for (const [level, text] of lines) {
     let m;
     if (level === 'unreachable') f.unreachable.push(text);
@@ -311,12 +327,15 @@ function engineFindings(lines) {
     else if (/: no text$/.test(text)) f.noText++;
     else if (/has both goto and end/.test(text)) f.gotoEnd++;
     else if (/goto is not a node name/.test(text)) f.gotoType++;
+    else if ((m = /is long \((\d+) characters\)/.exec(text))) f.longText.push(Number(m[1]));
+    else if ((m = /: (voice|gesture) has \d+ entries but the text has/.exec(text))) f.pagesExtra.push(m[1]);
+    else if (/the list of pages is empty/.test(text)) f.pagesEmpty++;
   }
   for (const k of Object.keys(f)) if (Array.isArray(f[k])) f[k].sort();
   return f;
 }
 function editorFindings(r) {
-  const f = { unknownField: [], badCondition: [], badAction: [], reserved: [], missingGoto: [], unreachable: [], gesture: [], dialogType: [], noText: 0, gotoEnd: 0, gotoType: 0 };
+  const f = { unknownField: [], badCondition: [], badAction: [], reserved: [], missingGoto: [], unreachable: [], gesture: [], dialogType: [], noText: 0, gotoEnd: 0, gotoType: 0, longText: [], pagesExtra: [], pagesEmpty: 0 };
   for (const i of r.issues) {
     if (i.code === 'unknown-field') f.unknownField.push(i.field);
     else if (i.key === 'chk.condInvalid' || i.key === 'chk.condOp') f.badCondition.push(i.params.cond);
@@ -330,6 +349,9 @@ function editorFindings(r) {
     else if (i.key === 'chk.optionNoText' || i.key === 'chk.topicNoText') f.noText++;
     else if (i.key === 'chk.gotoEnd') f.gotoEnd++;
     else if (i.key === 'chk.gotoType' || i.key === 'chk.gotoEmpty') f.gotoType++;
+    else if (i.key === 'chk.textLong') f.longText.push(i.params.n);
+    else if (i.key === 'chk.pagesExtra') f.pagesExtra.push(i.params.field);
+    else if (i.key === 'chk.pagesEmpty') f.pagesEmpty++;
   }
   for (const k of Object.keys(f)) if (Array.isArray(f[k])) f[k].sort();
   return f;

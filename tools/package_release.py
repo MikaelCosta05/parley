@@ -17,7 +17,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 CDAL_PACK = ROOT / "asi/cdal_pack/dist/parley"   # written by CDAL's pack tool (asi/cdal_pack/pack.json)
-VERSION = "0.6.0"
+VERSION = "0.7.0"
 BASE_VERSION = "0.5.0"   # the Parley - Base archives only change when tools/build_base.py does
 OUT = ROOT / "dist" / "release"
 BASE = ROOT / "dist" / "Parley - Base"

@@ -1,6 +1,6 @@
 """Builds the single-file pack editor for downloads: everything in editor/ inlined into one HTML page.
 
-Usage: python -I tools/build_editor.py [--version 0.6.0] [--out dist/release]
+Usage: python -I tools/build_editor.py [--version 0.7.0] [--out dist/release]
 Writes Parley-Editor-<version>.zip with "Parley Pack Editor.html" (styles and scripts inlined: no .js files, which
 Windows could run with its script host) and a plain-text read-me. The editor in editor/ stays the source.
 """

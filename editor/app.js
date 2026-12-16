@@ -801,9 +801,11 @@
       }, function () { throw new Error(t('voice.cannotDecode', { name: file.name })); });
     });
   }
-  function voiceBase(path) {
-    if (path[0] === 'nodes') return path.length >= 4 && path[2] === 'variants' ? path[1] + '_v' + (path[3] + 1) : path[1];
-    return path[0];
+  // key: a number for the voice of one page (path then ends at the "voice" list).
+  function voiceBase(path, key) {
+    var page = typeof key === 'number' ? '_p' + (key + 1) : '';
+    if (path[0] === 'nodes') return (path.length >= 4 && path[2] === 'variants' ? path[1] + '_v' + (path[3] + 1) : path[1]) + page;
+    return path[0] + page;
   }
   // Adds an audio file to a voice field (lang: the language tab, or null for a plain voice).
   function addVoice(file, path, key, lang) {
@@ -814,7 +816,7 @@
       var obj = getAt(path);
       var cur = obj ? (lang ? (L.isObj(obj[key]) ? obj[key][lang] : undefined) : obj[key]) : undefined;
       var ref = typeof cur === 'string' && /\.wav$/i.test(cur) && !E.voicePathProblem(cur) ? cur
-        : E.voiceFileName(voiceBase(path), lang, function (k) { return S.voices.has(k) || (S.folderFiles && S.folderFiles.has(k)) || referencedVoiceKeys().has(k); });
+        : E.voiceFileName(voiceBase(path, key), lang, function (k) { return S.voices.has(k) || (S.folderFiles && S.folderFiles.has(k)) || referencedVoiceKeys().has(k); });
       storeVoice(ref, res.bytes, false);
       edit(function () {
         var o = getAt(path) || ensurePath(path);
@@ -1095,6 +1097,149 @@
     return wrap;
   }
 
+  // ---- pages: "text" as a list, with "voice" and "gesture" lists in step (docs/PACK_FORMAT.md, "Pages") ----------
+  var PAGE_KEYS = ['text', 'voice', 'gesture'];
+  function blankLike(x) {
+    if (!L.isObj(x)) return '';
+    var b = {};
+    L.orderedKeys(x).forEach(function (k) { b[k] = ''; });
+    return b;
+  }
+  // Changes the pages of the node or variant at path: fn(list, key) runs on "text", and on "voice" and "gesture" when
+  // they are lists (first padded with "" to the number of pages, so no entry is ever a hole). With one page left,
+  // the three become plain values again.
+  function editPages(path, fn) {
+    edit(function () {
+      var o = getAt(path);
+      var n = Array.isArray(o.text) ? o.text.length : 1;
+      PAGE_KEYS.forEach(function (k) {
+        if (!Array.isArray(o[k])) return;
+        while (o[k].length < n) o[k].push('');
+        fn(o[k], k);
+      });
+      if (Array.isArray(o.text) && o.text.length <= 1) {
+        PAGE_KEYS.forEach(function (k) {
+          if (!Array.isArray(o[k])) return;
+          var x = o[k][0];
+          if (k === 'text') L.setKey(o, k, x === undefined || x === null ? '' : x);
+          else if (x === undefined || x === null || x === '') delete o[k];
+          else L.setKey(o, k, x);
+        });
+      }
+    }, { structural: true });
+  }
+  function swapPages(a, i, j) { var x = a[i]; a[i] = a[j]; a[j] = x; }
+  // One page becomes two: the text so far is the first page; a single voice or gesture stays with it.
+  function splitPages(path) {
+    edit(function () {
+      var o = getAt(path) || ensurePath(path);
+      var first = o.text === undefined || o.text === null ? '' : o.text;
+      L.setKey(o, 'text', [first, blankLike(first)]);
+    }, { structural: true });
+  }
+  // {"en": [...], "pt-BR": [...]} becomes [{"en": ..., "pt-BR": ...}, ...], which the editor shows page by page.
+  function pagesFromLanguages(path) {
+    edit(function () {
+      var o = getAt(path), v = o.text, codes = L.orderedKeys(v), n = 1, pages = [];
+      codes.forEach(function (c) { if (Array.isArray(v[c])) n = Math.max(n, v[c].length); });
+      for (var i = 0; i < n; i++) {
+        var p = {};
+        codes.forEach(function (c) {
+          var x = Array.isArray(v[c]) ? v[c][i] : (i === 0 ? v[c] : undefined);
+          p[c] = x === undefined || x === null ? '' : x;
+        });
+        pages.push(p);
+      }
+      L.setKey(o, 'text', pages);
+    }, { structural: true });
+  }
+  // "voice" or "gesture": one entry per page (the single value goes to the first page), or one value again.
+  function perPage(path, key) {
+    edit(function () {
+      var o = getAt(path);
+      var list = [o[key] === undefined || o[key] === null ? '' : o[key]];
+      while (list.length < o.text.length) list.push('');
+      L.setKey(o, key, list);
+    }, { structural: true });
+  }
+  function onePerNode(path, key) {
+    edit(function () {
+      var o = getAt(path), first = o[key][0];
+      if (first === undefined || first === null || first === '') delete o[key]; else L.setKey(o, key, first);
+    }, { structural: true });
+  }
+  function linkButton(label, title, onclick) {
+    return h('div', { class: 'lang-tools' }, h('button', { type: 'button', class: 'link', title: title || null, onclick: onclick }, label));
+  }
+  // The pages of a node or variant, one block each: its text and, when they are lists, its voice and gesture.
+  function pagesBlock(path, opts) {
+    var o = getAt(path), list = o.text, n = list.length;
+    var voices = Array.isArray(o.voice), gestures = Array.isArray(o.gesture);
+    var wrap = h('div', { class: 'pages' });
+    if ((voices && o.voice.length < n) || (gestures && o.gesture.length < n)) {
+      wrap.appendChild(h('div', { class: 'inline-warning' }, t('pages.short'),
+        h('button', { type: 'button', class: 'small', onclick: function () { editPages(path, function () {}); } }, t('pages.fill'))));
+    }
+    list.forEach(function (p, i) {
+      var tools = h('span', { class: 'page-tools' },
+        h('button', { type: 'button', class: 'small', disabled: i === 0, title: t('pages.up'), 'aria-label': t('pages.up'),
+          onclick: function () { editPages(path, function (a) { swapPages(a, i, i - 1); }); } }, '↑'),
+        h('button', { type: 'button', class: 'small', disabled: i === n - 1, title: t('pages.down'), 'aria-label': t('pages.down'),
+          onclick: function () { editPages(path, function (a) { swapPages(a, i, i + 1); }); } }, '↓'),
+        h('button', { type: 'button', class: 'small danger', onclick: function () { editPages(path, function (a) { a.splice(i, 1); }); } }, t('pages.remove')));
+      var parts = [h('div', { class: 'page-head' }, h('span', { class: 'page-title' }, t('pages.page', { n: i + 1, total: n })), tools),
+        field(t('field.text'), langText(path.concat('text'), i, { multiline: true, rows: 3, placeholder: i === 0 ? opts.textPlaceholder : t('ph.pageText') }),
+          { path: path.concat(['text', i]), code: 'text' })];
+      if (voices && i < o.voice.length) {
+        parts.push(field(t('field.voice'), langText(path.concat('voice'), i, { mono: true, placeholder: 'voice/page' + (i + 1) + '.wav', voice: true }),
+          { path: path.concat(['voice', i]), code: 'voice' }));
+      }
+      if (gestures && i < o.gesture.length) {
+        var gc = gestureControl(path.concat('gesture'), i, 'page');
+        parts.push(field(t('field.gesture'), gc.el, { path: path.concat(['gesture', i]), code: 'gesture', id: gc.id }));
+      }
+      wrap.appendChild(h('div', { class: 'page-block' }, parts));
+    });
+    wrap.appendChild(h('div', { class: 'add-row' }, h('button', { type: 'button', class: 'small', onclick: function () {
+      editPages(path, function (a, k) { a.push(k === 'text' ? blankLike(a[a.length - 1]) : ''); });
+    } }, t('pages.add'))));
+    return wrap;
+  }
+  // The fields of a line (node or variant): text (or its pages), voice and gesture.
+  // opts: {textPlaceholder, rows, deleteEmpty, voicePlaceholder, voiceHelp, gestureMode}
+  function lineEditor(path, opts) {
+    var o = getAt(path) || {};
+    var pages = Array.isArray(o.text);
+    var out = {};
+    var textPath = path.concat('text'), voicePath = path.concat('voice'), gesturePath = path.concat('gesture');
+    if (pages) {
+      out.text = field(t('pages.label', { n: o.text.length }), pagesBlock(path, opts), { path: textPath, code: 'text', stacked: true, help: t('help.pages') });
+    } else if (L.isObj(o.text) && L.orderedKeys(o.text).some(function (k) { return Array.isArray(o.text[k]); })) {
+      out.text = field(t('field.text'), h('div', { class: 'inline-warning' }, t('pages.perLanguage'),
+        h('button', { type: 'button', class: 'small', onclick: function () { pagesFromLanguages(path); } }, t('pages.toPageTables'))), { path: textPath, code: 'text' });
+    } else {
+      out.text = field(t('field.text'), langText(path, 'text', { multiline: true, rows: opts.rows || 3, placeholder: opts.textPlaceholder, deleteEmpty: opts.deleteEmpty }),
+        { path: textPath, code: 'text', extra: linkButton(t('pages.split'), t('pages.splitTitle'), function () { splitPages(path); }) });
+    }
+    if (pages && Array.isArray(o.voice)) {
+      out.voice = field(t('field.voice'), h('div', { class: 'muted' }, t('pages.voiceEach')),
+        { path: voicePath, code: 'voice', extra: linkButton(t('pages.voiceOne'), null, function () { onePerNode(path, 'voice'); }) });
+    } else {
+      out.voice = field(t('field.voice'), langText(path, 'voice', { mono: true, placeholder: opts.voicePlaceholder, deleteEmpty: true, voice: true }),
+        { path: voicePath, code: 'voice', help: opts.voiceHelp || (pages ? t('pages.voiceFirst') : null),
+          extra: pages ? linkButton(t('pages.voicePerPage'), null, function () { perPage(path, 'voice'); }) : null });
+    }
+    if (pages && Array.isArray(o.gesture)) {
+      out.gesture = field(t('field.gesture'), h('div', { class: 'muted' }, t('pages.gestureEach')),
+        { path: gesturePath, code: 'gesture', extra: linkButton(t('pages.gestureOne'), null, function () { onePerNode(path, 'gesture'); }) });
+    } else {
+      var gc = gestureControl(path, 'gesture', opts.gestureMode);
+      out.gesture = field(t('field.gesture'), gc.el, { path: gesturePath, code: 'gesture', id: gc.id,
+        extra: pages ? linkButton(t('pages.gesturePerPage'), null, function () { perPage(path, 'gesture'); }) : null });
+    }
+    return out;
+  }
+
   function describeCondition(c) {
     if (typeof c !== 'string' && typeof c !== 'number' && typeof c !== 'boolean') return { cls: 'bad', text: t('desc.notText', { value: preview(c, 40) }) };
     var p = L.parseCondition(c);
@@ -1256,12 +1401,14 @@
     return { el: wrap, id: id };
   }
 
+  // mode: 'node', 'variant', 'stance', or 'page' (one entry of a "gesture" list: no gesture is "", never a hole).
   function gestureControl(path, key, mode) {
     var obj = getAt(path);
     var v = obj ? obj[key] : undefined;
     var GN = L.GESTURES;
+    var none = mode === 'page' ? '' : undefined;
     var cur;
-    if (v === undefined || v === null) cur = '';
+    if (v === undefined || v === null || v === '') cur = '';
     else if (v === false) cur = '__false';
     else if (typeof v === 'string' && L.hasOwn(GN, v)) cur = 'g:' + v;
     else if (typeof v === 'string' && L.AI_EVENTS.indexOf(v) >= 0) cur = 'e:' + v;
@@ -1288,13 +1435,13 @@
       var val = s.value;
       if (val === '__other') { other.hidden = false; other.focus(); return; }
       other.hidden = true;
-      var nv = val === '' ? undefined : val === '__false' ? false : val.slice(2);
+      var nv = val === '' ? none : val === '__false' ? false : val.slice(2);
       refresh(nv);
       setField(path, key, nv, {});
     });
     other.addEventListener('input', function () {
       var x = other.value.trim();
-      var nv = x === '' ? undefined : (typeof v === 'number' && L.luaToNumber(x) !== null ? Number(x) : x);
+      var nv = x === '' ? none : (typeof v === 'number' && L.luaToNumber(x) !== null ? Number(x) : x);
       refresh(nv);
       setField(path, key, nv, { coalesce: pk(path.concat(key)) });
     });
@@ -1460,7 +1607,8 @@
     var label = { end: 'end', hub: '@hub', back: '@back' }[x.kind] || (x.kind === 'cross' ? x.pack + ':' + x.name : x.name);
     return h('span', { class: 'target' + (x.kind === 'missing' ? ' bad' : ''), dir: 'ltr' }, label + (x.kind === 'missing' ? ' ' + t('item.missingMark') : ''));
   }
-  function textOf(v) { var x = L.localize(v, S.editLang || 'en'); return x === undefined || x === null ? '' : L.luaToString(x); }
+  // A text in the editing language; for pages ("text" as a list), the first page.
+  function textOf(v) { return L.pageTexts(v, S.editLang || 'en')[0]; }
 
   // Options of a node or variant, or the pack's topics. kind: 'option' | 'topic'
   function optionsEditor(listPath, kind, opts) {
@@ -1587,7 +1735,7 @@
   // ---------------------------------------------------------------------------------------------------------------
   var PACK_SECTIONS = [
     { id: 'sec-pack', title: 'pack.secPack', keys: ['format', 'npcs', 'display_name', 'title', 'priority'] },
-    { id: 'sec-opening', title: 'pack.secOpening', keys: ['ctrl_menu', 'prompt', 'stance', 'exit_text'] },
+    { id: 'sec-opening', title: 'pack.secOpening', keys: ['ctrl_menu', 'prompt', 'stance', 'exit_text', 'continue_text'] },
     { id: 'sec-voice', title: 'pack.secVoice', keys: ['volume', 'mouth'] },
     { id: 'sec-entry', title: 'pack.secEntry', keys: ['entry'] },
     { id: 'sec-topics', title: 'pack.secTopics', keys: ['topics'] },
@@ -1641,7 +1789,8 @@
       field(t('field.talkItem'), boolSelect([], 'ctrl_menu', [t('sel.ctrlDefault'), t('sel.ctrlTrue'), t('sel.ctrlFalse')]), { path: ['ctrl_menu'], code: 'ctrl_menu', help: t('help.ctrlMenu') }),
       field(t('field.prompt'), promptControl(), { path: ['prompt'], code: 'prompt', help: t('help.prompt') }),
       field(t('field.stance'), g.el, { path: ['stance'], code: 'stance', id: g.id, help: t('help.stance') }),
-      field(t('field.exitText'), langText([], 'exit_text', { placeholder: 'Goodbye.', deleteEmpty: true }), { path: ['exit_text'], code: 'exit_text', help: t('help.exitText') })
+      field(t('field.exitText'), langText([], 'exit_text', { placeholder: 'Goodbye.', deleteEmpty: true }), { path: ['exit_text'], code: 'exit_text', help: t('help.exitText') }),
+      field(t('field.continueText'), langText([], 'continue_text', { placeholder: '(Continue)', deleteEmpty: true }), { path: ['continue_text'], code: 'continue_text', help: t('help.continueText') })
     ], { id: 'sec-opening' }));
 
     var m = mouthControl([], 'mouth', true);
@@ -1915,6 +2064,7 @@
       var badges = h('span', { class: 'gcard-badges' },
         c.hub ? h('span', { class: 'tag accent', title: t('nodes.hubTitle') }, 'hub') : null,
         c.variants ? h('span', { class: 'tag', title: t('nodes.variantsTitle', { n: c.variants }) }, t('nodes.variantsBadge', { n: c.variants })) : null,
+        c.pages > 1 ? h('span', { class: 'tag', title: t('nodes.pagesTitle', { n: c.pages }) }, t('nodes.pagesBadge', { n: c.pages })) : null,
         c.voice ? h('span', { class: 'tag', title: t('nodes.voiceTitle') }, t('nodes.voiceBadge')) : null,
         issues && issues.error ? h('span', { class: 'issue-dot error', title: t('nodes.errorsTitle', { n: issues.error }) }, String(issues.error)) : null,
         issues && issues.warning ? h('span', { class: 'issue-dot warning', title: t('nodes.warningsTitle', { n: issues.warning }) }, String(issues.warning)) : null);
@@ -2118,20 +2268,20 @@
       return;
     }
     var nl = nativeLineControl(path, 'native_line');
-    var gc = gestureControl(path, 'gesture', 'node');
+    var line = lineEditor(path, { textPlaceholder: t('ph.nodeText'), voicePlaceholder: 'voice/hello.wav', voiceHelp: t('help.voice'), gestureMode: 'node' });
     var mc = mouthControl(path, 'mouth', false);
     var hubBox = h('input', { type: 'checkbox', id: nextId(), checked: node.hub === true });
     hubBox.addEventListener('change', function () { setField(path, 'hub', hubBox.checked ? true : undefined, { structural: true }); });
     var unk = unknownFields(path, 'node');
     append(body, [
       section(t('insp.secLine'), [
-        field(t('field.text'), langText(path, 'text', { multiline: true, rows: 3, placeholder: t('ph.nodeText') }), { path: path.concat('text'), code: 'text' }),
-        field(t('field.voice'), langText(path, 'voice', { mono: true, placeholder: 'voice/hello.wav', deleteEmpty: true, voice: true }), { path: path.concat('voice'), code: 'voice', help: t('help.voice') }),
+        line.text,
+        line.voice,
         field(t('field.nativeLine'), nl.el, { path: path.concat('native_line'), code: 'native_line', id: nl.id, help: t('help.nativeLine') })
       ]),
       section(t('insp.secBehaviour'), [
         field(t('field.hub'), h('label', { class: 'check-box' }, hubBox, t('insp.hubCheck')), { path: path.concat('hub'), code: 'hub', id: hubBox.id }),
-        field(t('field.gesture'), gc.el, { path: path.concat('gesture'), code: 'gesture', id: gc.id }),
+        line.gesture,
         field(t('field.actions'), listControl(path, 'do', 'action', { addLabel: t('ui.addAction'), placeholder: 'met=1', label: t('word.action') }), { path: path.concat('do'), code: 'do', help: t('help.nodeDo') }),
         field(t('field.volume'), numberInput(path, 'volume', { placeholder: t('ph.packVolume'), min: 0 }), { path: path.concat('volume'), code: 'volume' }),
         field(t('field.mouth'), mc.el, { path: path.concat('mouth'), code: 'mouth', id: mc.id })
@@ -2162,7 +2312,6 @@
       var x = textOf(v.text);
       var sum = [h('span', { class: 't1', dir: AUTO_DIR }, x || h('span', { class: 'muted' }, t('item.nodesText'))), condSummary(v['if'], true)];
       wrap.appendChild(itemCard(path, i, arr.length, sum, function () {
-        var gc = gestureControl(path, 'gesture', 'variant');
         var nl = nativeLineControl(path, 'native_line');
         var mc = mouthControl(path, 'mouth', false);
         var own = h('input', { type: 'checkbox', id: nextId(), checked: v.options !== undefined });
@@ -2174,11 +2323,13 @@
           }, { structural: true });
         });
         var nodeText = textOf(node.text);
+        var line = lineEditor(path, { textPlaceholder: nodeText ? t('ph.nodesTextIs', { text: nodeText }) : t('item.nodesText'), rows: 2, deleteEmpty: true,
+                                      voicePlaceholder: t('ph.nodesVoice'), gestureMode: 'variant' });
         return [
           field(t('field.usedIf'), listControl(path, 'if', 'condition', { addLabel: t('ui.addCondition'), placeholder: '_hours_since>=2', label: t('word.condition') }), { path: path.concat('if'), code: 'if', help: t('help.usedIf') }),
-          field(t('field.text'), langText(path, 'text', { multiline: true, rows: 2, placeholder: nodeText ? t('ph.nodesTextIs', { text: nodeText }) : t('item.nodesText'), deleteEmpty: true }), { path: path.concat('text'), code: 'text' }),
-          field(t('field.voice'), langText(path, 'voice', { mono: true, placeholder: t('ph.nodesVoice'), deleteEmpty: true, voice: true }), { path: path.concat('voice'), code: 'voice' }),
-          field(t('field.gesture'), gc.el, { path: path.concat('gesture'), code: 'gesture', id: gc.id }),
+          line.text,
+          line.voice,
+          line.gesture,
           field(t('field.nativeLine'), nl.el, { path: path.concat('native_line'), code: 'native_line', id: nl.id }),
           field(t('field.actions'), listControl(path, 'do', 'action', { addLabel: t('ui.addAction'), label: t('word.action') }), { path: path.concat('do'), code: 'do', help: t('help.variantDo') }),
           field(t('field.volume'), numberInput(path, 'volume', { placeholder: t('ph.nodeVolume'), min: 0 }), { path: path.concat('volume'), code: 'volume' }),
@@ -2372,8 +2523,11 @@
   function choose(n) {
     var c = S.pv.convo;
     if (!c || !c.state.open) return;
-    stopVoice();
+    // The continue option of a page: like Parley.asi, a voice still playing goes on unless the next page has its own.
+    var page = n !== 0 && c.state.current && c.state.current.page < c.state.current.pages;
+    if (!page) stopVoice();
     c.choose(n);
+    if (page && c.state.current && c.state.current.voice) stopVoice();
     S.pv.sel = 0;
     speakCurrent();
     renderPreview(true);
@@ -2430,7 +2584,8 @@
         h('div', { class: 'stage-name', dir: AUTO_DIR }, c.displayName || ' '),
         cur.textHidden ? h('div', { class: 'stage-text native' }, t('pv.nativeLine', { name: cur.nativeLine }))
                        : h('div', { class: 'stage-text', dir: AUTO_DIR }, text || ' '));
-      append(stage, [h('div', { class: 'stage-hint' }, t('pv.keys') + (cur.voice && !cur.back ? '   ·   ' + t('pv.voiceHint', { file: cur.voice }) : '')), ul, sub]);
+      append(stage, [h('div', { class: 'stage-hint' }, t('pv.keys') + (cur.pages > 1 ? '   ·   ' + t('pv.page', { n: cur.page, total: cur.pages }) : '') +
+        (cur.voice && !cur.back ? '   ·   ' + t('pv.voiceHint', { file: cur.voice }) : '')), ul, sub]);
     } else {
       var reason = c ? c.state.reason : null;
       append(stage, h('div', { class: 'stage-closed' },
@@ -2730,7 +2885,6 @@
     var tab = params.get('tab');
     if (params.get('lang')) { S.pv.textLang = params.get('lang'); S.pv.voiceLang = params.get('lang'); }
     if (params.get('hour')) S.pv.auto.hour = Number(params.get('hour'));
-    if (params.get('editlang')) S.editLang = params.get('editlang');
     if (params.get('zoom')) S.zoom = Number(params.get('zoom'));
     if (demo !== null) {
       S.demo = true;
@@ -2742,6 +2896,7 @@
       loadData(params.get('new') === 'addon' ? L.templates.addon() : L.templates.main(), { fileName: 'dialogue.json', isNew: true, packId: 'new_pack', tab: tab || 'pack', quiet: true });
     }
     if (!S.doc && !S.broken) { setTab('welcome'); return; }
+    if (params.get('editlang')) S.editLang = params.get('editlang');   // after loading, which resets it
     if (params.get('addon') !== null && S.demo) addDemoAddon();
     function hashPath(x) { return x.split('.').map(function (y) { return /^\d+$/.test(y) ? Number(y) : y; }); }
     if (params.get('node') && S.doc && L.isObj(S.doc.nodes) && L.hasOwn(S.doc.nodes, params.get('node'))) { S.selected = params.get('node'); S.scrollToSelected = true; }

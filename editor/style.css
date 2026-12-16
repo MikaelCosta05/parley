@@ -202,6 +202,13 @@ details.item > summary::before { content: none; }
 .add-row { display: flex; gap: var(--s2); padding-top: var(--s2); }
 .issue-inline { display: flex; flex-direction: column; gap: 2px; }
 
+/* pages of a line ("text" as a list) */
+.pages { display: flex; flex-direction: column; gap: var(--s2); }
+.page-block { border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel-2); padding: var(--s1) var(--s3) var(--s2); }
+.page-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s2); min-height: 30px; }
+.page-title { color: var(--text-2); font-size: 12px; font-weight: 600; }
+.page-tools { display: flex; gap: var(--s1); }
+
 /* ---- welcome --------------------------------------------------------------------------------------------------- */
 .welcome { max-width: 760px; margin: 72px auto 0; padding: 0 var(--s5); }
 .welcome h1 { font-size: 20px; margin-bottom: var(--s2); }
@@ -299,6 +306,8 @@ details.item > summary::before { content: none; }
 .inspector-body .section { background: var(--bg); }
 .inspector-body .section-body { padding: var(--s2) var(--s3); }
 .inspector-body .field { grid-template-columns: 112px 1fr; }
+.inspector-body .field.stacked, .item-body .field.stacked { grid-template-columns: 1fr; }
+.inspector-body .page-block .field, .item-body .page-block .field { grid-template-columns: 76px 1fr; }
 .inspector-empty { padding: var(--s5) var(--s4); color: var(--text-3); }
 .node-issues { display: flex; flex-direction: column; gap: 2px; }
 .node-issues button { height: auto; min-height: 24px; padding: 2px var(--s2); justify-content: flex-start; text-align: start; white-space: normal; border-color: var(--line); font-size: 12px; }

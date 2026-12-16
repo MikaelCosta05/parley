@@ -35,7 +35,7 @@ are, because the engine reads them; the NPCs' in-game names are shown in English
 ## Screens
 
 - **Pack**: the pack's own fields (`format`, `npcs`, `display_name`, `title`, `priority`, `ctrl_menu`, `prompt`,
-  `stance`, `exit_text`, `volume`, `mouth`), entry rules, topics, the loose lines (`on_approach`, `after_combat`) and
+  `stance`, `exit_text`, `continue_text`, `volume`, `mouth`), entry rules, topics, the loose lines (`on_approach`, `after_combat`) and
   any field Parley does not know. **Pack folder name** is the pack's id (its folder): the editor uses it for
   variables, `pack:node` gotos, the preview and the export; it is not saved in `dialogue.json`.
 - **Nodes**: a graph of the nodes, laid out left to right from the **Entry** box (start and entry rules) and the
@@ -43,7 +43,9 @@ are, because the engine reads them; the NPCs' in-game names are shown in English
   appear as small labels, a target that does not exist in red. Drag cards to arrange them (Alt+arrow keys with a
   card focused); the positions are kept by the browser for each pack, never in `dialogue.json`. **Auto layout**
   forgets them. The inspector on the right edits the selected node: text and voice (also per language), native line,
-  gesture, actions, volume, mouth, hub, variants and options. Renaming a node updates every `goto` that names it.
+  gesture, actions, volume, mouth, hub, variants and options. **Split into pages** turns a long line into pages
+  shown one after another (each with its own text and, if you want, its own voice and gesture; Parley adds a
+  "(Continue)" option to every page but the last). Renaming a node updates every `goto` that names it.
 - **Check**: errors, warnings and notes, as in Parley's `report.txt`. Click one to jump to the field.
 - **Preview**: plays the conversation with the engine's rules, with the voice files when they are loaded. You can set
   per-save variables, the automatic variables (`_hour`, `_hours_since`, `_talks`), the text and voice languages, force
@@ -121,7 +123,7 @@ Notes: NPC names that are not in the game's list, and things that work but may n
 
 ## How faithful the preview is
 
-The preview follows `bsx/parley/main.lua` and its `lib/` files (engine 0.6.0) and `PACK_FORMAT.md`: conditions and
+The preview follows `bsx/parley/main.lua` and its `lib/` files (engine 0.7.0) and `PACK_FORMAT.md`: conditions and
 actions are read the way the engine reads them; variants are picked at random among those whose `if` passes, never
 the one picked last time; going back to a node already on the path shows it again without voice, gesture or actions;
 the topics of all the NPC's packs (by priority, then folder name) go in at the `{ "topics": true }` marker, else before

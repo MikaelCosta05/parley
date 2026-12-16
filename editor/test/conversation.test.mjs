@@ -255,3 +255,47 @@ test('other_pack:var in conditions and actions', () => {
   assert.equal(V.vars.get('smith.met'), 1);
   assert.deepEqual(optionTexts(c), ['Known']);
 });
+
+test('pages: one page at a time with the continue option, a voice and a gesture per page, back shows the last page', () => {
+  const pack = { npcs: ['N'], nodes: {
+    start: { text: 'Hi.', options: [{ text: 'Tell me.', goto: 'tale' }] },
+    tale: { text: ['One.', 'Two.', 'Three.'], voice: ['voice/1.wav', '', 'voice/3.wav'], gesture: ['wave', '', 'point'], 'do': 'told+=1',
+      options: [{ text: 'Again.', goto: 'start' }, { text: 'Wow.', goto: 'after' }] },
+    after: { text: 'So.', options: [{ text: 'Back', goto: '@back' }] } } };
+  const V = L.makeVariables(new Map(), { hour: 10, hoursSince: {} });
+  const c = conversation([['p', pack]], 'N', { variables: V }).start();
+  c.choose(1);
+  let cur = c.state.current;
+  assert.equal(c.currentText(), 'One.');
+  assert.deepEqual(optionTexts(c), ['(Continue)']);
+  assert.equal(cur.options[0].kind, 'continue');
+  assert.deepEqual([cur.page, cur.pages, cur.voice, cur.gesture], [1, 3, 'voice/1.wav', 'OnSequencer_ActionOnce_Hello']);
+  c.choose(1);
+  cur = c.state.current;
+  assert.deepEqual([c.currentText(), cur.page, cur.voice, cur.gesture], ['Two.', 2, null, null]);
+  c.choose(1);
+  cur = c.state.current;
+  assert.deepEqual([c.currentText(), cur.voice, cur.gesture], ['Three.', 'voice/3.wav', 'OnSequencer_ActionOnce_Blame']);
+  assert.deepEqual(optionTexts(c), ['Again.', 'Wow.']);
+  assert.equal(V.read('p', 'told'), 1, 'do ran once');
+  assert.equal(c.state.log.filter((e) => e.kind === 'page').length, 2);
+  c.choose(2);
+  c.choose(1);   // @back to tale
+  cur = c.state.current;
+  assert.deepEqual([c.currentText(), cur.page, cur.back], ['Three.', 3, true]);
+  assert.deepEqual(optionTexts(c), ['Again.', 'Wow.']);
+});
+
+test('pages: continue_text, languages, a single voice belongs to the first page', () => {
+  const pack = { npcs: ['N'], continue_text: { en: 'More', 'pt-BR': 'Mais' }, nodes: {
+    start: { text: { en: ['E1', 'E2'], 'pt-BR': ['P1', 'P2', 'P3'] }, voice: 'voice/one.wav', options: [{ text: 'Ok', end: true }] } } };
+  const c = conversation([['p', pack]], 'N', { textLang: 'pt-BR' }).start();
+  assert.deepEqual([c.currentText(), c.state.current.pages, c.state.current.voice], ['P1', 3, 'voice/one.wav']);
+  assert.deepEqual(optionTexts(c), ['Mais']);
+  c.choose(1);
+  assert.deepEqual([c.currentText(), c.state.current.voice], ['P2', null]);
+  c.choose(0);
+  assert.equal(c.state.reason, 'exit', 'Esc on a page leaves');
+  const d = conversation([['p', { npcs: ['N'], nodes: { start: { text: ['a', 'b'], options: [] } } }]], 'N', { textLang: 'ja' }).start();
+  assert.deepEqual(optionTexts(d), ['（続ける）'], 'the default continue text in the game language');
+});

@@ -38,7 +38,9 @@ there. Parley.asi's log is `bin64\Parley\Parley.log`; the engine logs to the BSX
 `screen.txt` keys: `id`, `open` (0/1), `name`, `text` (the NPC's line; may be empty), `option` (repeated, in order),
 `title` (lines separated by `|`), `prompt` (`Key|Action` while closed; the ASI always draws its own PromptTalk key
 and uses only the action), `prompt_name`, `talk_armed` (0/1: a pack NPC with the Talk option is in range, so the ASI
-swallows the CtrlMenuTalk/QuickTalk keys and writes `talk_key.txt`).
+swallows the CtrlMenuTalk/QuickTalk keys and writes `talk_key.txt`), `page` (`<page>/<pages>`, only on a node with
+pages; on a page before the last the only option is the continue text, and any answer but 0 shows the next page;
+the ASI may ignore it).
 
 ## Game addresses
 

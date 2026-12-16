@@ -27,7 +27,7 @@ end
 local function join(list) return table.concat(list, " | ") end
 local function world(status)
     local w = H.new(ENGINE)
-    w.files["asi_status.txt"] = status or "version=0.6.0\ngame_build=1.0.0.3850\nnative=1\nprompt_key=F\n"
+    w.files["asi_status.txt"] = status or "version=0.7.0\ngame_build=1.0.0.3850\nnative=1\nprompt_key=F\n"
     return w
 end
 
@@ -179,7 +179,7 @@ scenario("two main packs: the higher priority wins", function()
 end)
 
 scenario("languages", function()
-    local w = world("version=0.6.0\nnative=1\nlanguage=pt-BR\nvoice_language=en\n")
+    local w = world("version=0.7.0\nnative=1\nlanguage=pt-BR\nvoice_language=en\n")
     w.pack("l", [[{"npcs":["NPC_F"],"display_name":{"en":"Smith","pt-BR":"Ferreiro"},
       "title":{"en":["Hernand"],"pt":["Hernanda"]},
       "nodes":{"start":{"text":{"en":"Hello.","pt-BR":"Olá."},"voice":{"en":"v/en.wav","pt-BR":"v/pt.wav"},
@@ -245,7 +245,7 @@ scenario("Talk item keys are armed if any pack gives the item", function()
 end)
 
 scenario("pack authors' keys: open the nearest pack NPC, name the aimed NPC", function()
-    local w = world("version=0.6.0\nnative=1\ndebug_open_vk=120\ndebug_inspect_vk=121\n")
+    local w = world("version=0.7.0\nnative=1\ndebug_open_vk=120\ndebug_inspect_vk=121\n")
     w.pack("m", [[{"npcs":["NPC_J"],"nodes":{"start":{"text":"Hi."}}}]])
     w.load()
     w.place("NPC_J", 3)
@@ -263,7 +263,7 @@ scenario("pack authors' keys: open the nearest pack NPC, name the aimed NPC", fu
 end)
 
 scenario("Parley's own texts follow the game's language", function()
-    local w = world("version=0.6.0\nnative=1\nlanguage=pt-BR\n")
+    local w = world("version=0.7.0\nnative=1\nlanguage=pt-BR\n")
     w.pack("m", [[{"npcs":["NPC_K"],"ctrl_menu":false,"nodes":{"start":{"text":"Oi."}}}]])
     w.load()
     w.place("NPC_K", 3)
@@ -296,6 +296,107 @@ scenario("long inputs never trip BSX's pattern limits", function()
     w.open()
     check(join(w.screen().options) == "Bye", "the long condition hides its option, the engine runs on",
           join(w.screen().options))
+end)
+
+scenario("pages: text as a list, a voice and a gesture per page, options on the last page", function()
+    local w = world()
+    w.pack("story", [[{"npcs":["NPC_S"],"display_name":"Sara","nodes":{
+      "start":{"text":"Hi.","options":[{"text":"Tell me.","goto":"tale"},{"text":"Bye.","end":true}]},
+      "tale":{"text":["One.","Two.","Three."],"voice":["voice/1.wav","","voice/3.wav"],"gesture":["wave","","point"],
+        "do":"told+=1","options":[{"text":"Again.","goto":"start"},{"text":"Wow.","end":true}]}}}]])
+    w.load()
+    check(w.report("story"):find("0 error(s), 0 warning(s)", 1, true), "pages pass the check", w.report("story"))
+    w.place("NPC_S", 2)
+    w.open()
+    w.choose(1)
+    local s = w.screen()
+    check(s.text == "One." and join(s.options) == "(Continue)" and s.page == "1/3", "page 1 with the continue option",
+          join({s.text, join(s.options), tostring(s.page)}))
+    check((w.files["voice.txt"] or ""):find("story/voice/1.wav", 1, true), "voice of page 1", w.files["voice.txt"])
+    check(w.saves["parley.story.told"] == 1, "do runs once, on the first page")
+    w.files["voice.txt"] = nil
+    local id1 = s.id
+    w.choose(1)
+    s = w.screen()
+    check(s.text == "Two." and join(s.options) == "(Continue)" and s.page == "2/3" and s.id ~= id1, "page 2",
+          join({s.text, join(s.options), tostring(s.page)}))
+    check(w.files["voice.txt"] == nil, "an empty voice entry plays nothing")
+    w.choose(1)
+    s = w.screen()
+    check(s.text == "Three." and join(s.options) == "Again. | Wow." and s.page == "3/3", "last page shows the options",
+          join({s.text, join(s.options), tostring(s.page)}))
+    check((w.files["voice.txt"] or ""):find("story/voice/3.wav", 1, true), "voice of page 3", w.files["voice.txt"])
+    check(w.saves["parley.story.told"] == 1, "the do did not run again on later pages")
+    local pagesEv = w.eventsOf("parley.page")
+    check(#pagesEv == 2 and pagesEv[2].page == 3 and pagesEv[2].pages == 3 and pagesEv[2].node == "tale",
+          "parley.page events", #pagesEv)
+    check(#w.eventsOf("parley.choice") == 1, "the continue option is not a parley.choice")
+    local st = w.call("parley.api.status", {})
+    check(st.page == 3 and st.pages == 3, "API status gives the page", tostring(st.page) .. "/" .. tostring(st.pages))
+    w.choose(1)   -- Again. -> start (going back on the path)
+    check(w.screen().text == "Hi.", "back to start")
+end)
+
+scenario("pages: going back to a node with pages shows its last page; Esc on any page leaves", function()
+    local w = world()
+    w.pack("p", [[{"npcs":["NPC_P"],"continue_text":{"en":"More...","pt-BR":"Mais..."},"nodes":{
+      "start":{"text":["A1","A2"],"options":[{"text":"Go","goto":"b"}]},
+      "b":{"text":"B","options":[{"text":"Back","goto":"@back"}]}}}]])
+    w.load()
+    w.place("NPC_P", 2)
+    w.open()
+    check(w.screen().text == "A1" and join(w.screen().options) == "More...", "continue_text replaces the option",
+          join(w.screen().options))
+    w.choose(1)
+    w.choose(1)
+    check(w.screen().text == "B", "on b")
+    w.choose(1)
+    local s = w.screen()
+    check(s.text == "A2" and join(s.options) == "Go" and s.page == "2/2", "@back shows the last page with options",
+          join({s.text, join(s.options), tostring(s.page)}))
+    w.choose(1)
+    check(w.screen().text == "B", "on b again")
+    w.files["choice.txt"] = "id=" .. w.screen().id .. "\noption=0\n"
+    w.tick(1)
+    check(w.screen().open == "0", "Esc leaves from a node")
+    w.open()
+    w.files["choice.txt"] = "id=" .. w.screen().id .. "\noption=0\n"
+    w.tick(1)
+    check(w.screen().open == "0", "Esc leaves from a first page")
+end)
+
+scenario("pages: languages, single values and the pack report", function()
+    local w = world("version=0.7.0\ngame_build=1.0.0.3850\nnative=1\nprompt_key=F\nlanguage=pt-BR\nvoice_language=en\n")
+    w.pack("lang", [[{"npcs":["NPC_L"],"nodes":{
+      "start":{"text":{"en":["E1","E2"],"pt-BR":["P1","P2","P3"]},"voice":{"en":["v/e1.wav","v/e2.wav"]},
+        "gesture":"wave","options":[{"text":"Ok","goto":"mixed"}]},
+      "mixed":{"text":[{"en":"M1","pt-BR":"Um"},"Dois"],"voice":"v/m.wav","options":[{"text":"Bye","end":true}]}}}]])
+    local long = string.rep("palavra ", 50)
+    w.pack("warn", [[{"npcs":["NPC_W"],"nodes":{"start":{"text":["a","b"],"voice":["1.wav","2.wav","3.wav"],
+      "gesture":["wave","wavee"],"options":[{"text":"x","goto":"long"}]},
+      "long":{"text":"]] .. long .. [[","options":[{"text":"y","end":true}]},
+      "empty":{"text":[]}}}]])
+    w.load()
+    check(w.report("lang"):find("0 error(s), 0 warning(s)", 1, true), "language tables of pages pass", w.report("lang"))
+    w.place("NPC_L", 2)
+    w.open()
+    check(w.screen().text == "P1" and join(w.screen().options) == "(Continuar)" and w.screen().page == "1/3",
+          "pt-BR pages and continue text", join({w.screen().text, join(w.screen().options), tostring(w.screen().page)}))
+    check((w.files["voice.txt"] or ""):find("lang/v/e1.wav", 1, true), "voice list of the voice language", w.files["voice.txt"])
+    w.choose(1); w.choose(1)
+    check(w.screen().text == "P3" and join(w.screen().options) == "Ok", "third pt-BR page has the options")
+    w.files["voice.txt"] = nil
+    w.choose(1)
+    check(w.screen().text == "Um" and w.screen().page == "1/2", "list of language tables", w.screen().text)
+    check((w.files["voice.txt"] or ""):find("lang/v/m.wav", 1, true), "a single voice plays on the first page")
+    w.files["voice.txt"] = nil
+    w.choose(1)
+    check(w.screen().text == "Dois" and w.files["voice.txt"] == nil, "a single voice does not repeat on page 2")
+    local r = w.report("warn")
+    for _, want in ipairs({"voice has 3 entries but the text has 2 page(s)", 'unknown gesture "wavee"',
+                           "node long text is long (400 characters)", "node empty text: the list of pages is empty"}) do
+        check(r:find(want, 1, true), "report: " .. want, r)
+    end
 end)
 
 print(string.format("%d passed, %d failed", passed, failed))

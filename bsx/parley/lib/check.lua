@@ -11,7 +11,8 @@ local function set(list)
     return s
 end
 local PACK_FIELDS = set{"name", "format", "npcs", "display_name", "title", "nodes", "entry", "topics", "priority",
-                        "ctrl_menu", "prompt", "exit_text", "stance", "volume", "mouth", "on_approach", "after_combat"}
+                        "ctrl_menu", "prompt", "exit_text", "continue_text", "stance", "volume", "mouth",
+                        "on_approach", "after_combat"}
 local NODE_FIELDS = set{"text", "voice", "volume", "mouth", "native_line", "gesture", "do", "variants", "options",
                         "hub"}
 local VARIANT_FIELDS = set{"if", "text", "voice", "volume", "mouth", "native_line", "gesture", "do", "options"}
@@ -69,6 +70,63 @@ local function checkText(v, where, add, allowList)
     add("warning", where .. ": expected a text or a language table")
 end
 
+-- How wide a text is in the dialogue window, roughly in Latin characters: a character of three or four bytes in
+-- UTF-8 (Chinese, Japanese, Korean) counts as two. No patterns: BSX refuses them on long texts.
+local LONG_PAGE = 350   -- what always fits in the window's 5 lines at 16:9 (about 80 Latin characters a line)
+local function textWidth(s)
+    local n = 0
+    for i = 1, #s do
+        local b = s:byte(i)
+        if b < 128 or (b >= 192 and b < 224) then n = n + 1 elseif b >= 224 then n = n + 2 end
+    end
+    return n
+end
+
+-- A node's "text": a text, a language table, or pages (a list of texts or language tables; a language table may
+-- also hold a list). Returns the number of pages (the most of any language).
+local function checkPages(v, where, add)
+    local function one(s, at)
+        if type(s) == "string" and textWidth(s) > LONG_PAGE then
+            add("warning", at .. " is long (" .. textWidth(s) .. " characters): the window shows about " .. LONG_PAGE ..
+                "; split it into pages (\"text\" as a list)")
+        end
+    end
+    local function list(t, at)
+        if #t == 0 then add("warning", at .. ": the list of pages is empty") end
+        for i, p in ipairs(t) do
+            local pat = at .. ", page " .. i
+            if isLangTable(p) then
+                for code, s in pairs(p) do
+                    if type(s) ~= "string" then add("warning", pat .. ": the \"" .. code .. "\" text is not a string") end
+                    one(s, pat .. " (" .. code .. ")")
+                end
+            elseif type(p) ~= "string" and type(p) ~= "number" then
+                add("warning", pat .. ": expected a text or a language table")
+            else
+                one(p, pat)
+            end
+        end
+        return math.max(#t, 1)
+    end
+    if type(v) == "table" and (v[1] ~= nil or next(v) == nil) then return list(v, where) end
+    if isLangTable(v) then
+        local most = 1
+        for code, s in pairs(v) do
+            if type(s) == "table" and s[1] ~= nil then
+                most = math.max(most, list(s, where .. " (" .. code .. ")"))
+            elseif type(s) ~= "string" then
+                add("warning", where .. ": the \"" .. code .. "\" text is not a string")
+            else
+                one(s, where .. " (" .. code .. ")")
+            end
+        end
+        return most
+    end
+    checkText(v, where, add)
+    one(v, where)
+    return 1
+end
+
 local function checkConditions(cond, where, add)
     if cond == nil then return end
     local list = type(cond) == "table" and cond or {cond}
@@ -90,8 +148,34 @@ local function checkActions(actions, where, add)
     end
 end
 
-local function checkVoiceFields(t, where, add)
-    checkText(t.voice, where .. " voice", add)
+-- One value per page ("voice" and "gesture" of a node with pages): a single value, or a list (also inside a
+-- language table, for voice). each(value, where) checks one entry; warns when the list has more entries than pages.
+local function checkPerPage(v, pages, field, where, add, each)
+    local function list(t, at)
+        if #t > pages then
+            add("warning", at .. ": " .. field .. " has " .. #t .. " entries but the text has " .. pages ..
+                " page(s); the extra ones are never used")
+        end
+        for i, item in ipairs(t) do if item ~= false and item ~= "" then each(item, at .. " " .. field .. " " .. i) end end
+    end
+    if type(v) == "table" and v[1] ~= nil then list(v, where); return end
+    if field == "voice" and isLangTable(v) then
+        for code, s in pairs(v) do
+            if type(s) == "table" and s[1] ~= nil then list(s, where .. " (" .. code .. ")") else each(s, where .. " voice") end
+        end
+        return
+    end
+    if v ~= nil then each(v, where .. " " .. field) end
+end
+
+local function checkVoiceFields(t, where, add, pages)
+    if pages then
+        checkPerPage(t.voice, pages, "voice", where, add, function(s, at)
+            if not (type(s) == "string" or isLangTable(s)) then add("warning", at .. ": expected a file name or a language table") end
+        end)
+    else
+        checkText(t.voice, where .. " voice", add)
+    end
     if t.volume ~= nil and not tonumber(t.volume) then add("warning", where .. ": volume is not a number") end
     if t.mouth ~= nil and t.mouth ~= false and t.mouth ~= "auto" then
         local items = type(t.mouth) == "table" and t.mouth or {}
@@ -140,15 +224,15 @@ end
 
 local function checkNodeBody(pack, node, where, add, refs, known)
     checkFields(node, known, where, add)
-    checkText(node.text, where .. " text", add)
-    checkVoiceFields(node, where, add)
+    local pages = checkPages(node.text, where .. " text", add)
+    checkVoiceFields(node, where, add, pages)
     if node.native_line ~= nil and node.native_line ~= false and
        not (tonumber(node.native_line) or DIALOG_TYPES[tostring(node.native_line)]) then
         add("warning", where .. ": unknown dialogue type \"" .. tostring(node.native_line) .. "\" in native_line")
     end
-    if node.gesture ~= nil and node.gesture ~= false and not gestureHash(node.gesture) then
-        add("warning", where .. ": unknown gesture \"" .. tostring(node.gesture) .. "\"")
-    end
+    checkPerPage(node.gesture, pages, "gesture", where, add, function(g, at)
+        if g ~= false and not gestureHash(g) then add("warning", where .. ": unknown gesture \"" .. tostring(g) .. "\"") end
+    end)
     checkActions(node["do"], where, add)
     if node.options ~= nil and type(node.options) ~= "table" then add("warning", where .. ": options is not a list") end
     for i, o in ipairs(type(node.options) == "table" and node.options or {}) do
@@ -166,6 +250,7 @@ local function checkPack(pack, add, refs)
     checkText(pack.display_name, "pack display_name", add)
     checkText(pack.title, "pack title", add, true)
     checkText(pack.exit_text, "pack exit_text", add)
+    checkText(pack.continue_text, "pack continue_text", add)
     if pack.prompt ~= false and pack.prompt ~= true then checkText(pack.prompt, "pack prompt", add) end
     if pack.priority ~= nil and not tonumber(pack.priority) then add("warning", "pack: priority is not a number") end
     if pack.stance ~= nil and pack.stance ~= false and not gestureHash(pack.stance) then

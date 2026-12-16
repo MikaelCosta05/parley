@@ -133,6 +133,7 @@ A fuller example, with a voice file, a gesture, a condition and an action:
 | `ctrl_menu` | `true` | The NPC has the "Talk" item from the pack's data mod (Ctrl menu and the game's quick prompt). `false` makes Parley ignore the item for these NPCs; use it when the NPCs do not get the item. See [How a conversation opens](#how-a-conversation-opens-and-closes). |
 | `prompt` | see text | Parley's own on-screen prompt, shown when the player targets the NPC, or faces it (within 50°), within 4 m. `false` turns it off; a text sets the action shown (`"Talk"`, `"Ask about work"`). The key shown is always the player's `PromptTalk` key from `Parley.ini`; the form `"F\|Talk"` is accepted, and the part before `\|` is replaced by that key. Default: off when the NPC has the "Talk" item (`ctrl_menu` is not `false`), "Talk" in the game's language otherwise. The action text may be a [language table](#languages). |
 | `exit_text` | "Goodbye." in the game's language | Text of the exit option Parley adds when none of a node's options pass their conditions. May be a [language table](#languages). |
+| `continue_text` | "(Continue)" in the game's language | Text of the single option on every [page](#pages-long-lines) of a node but the last. May be a [language table](#languages). |
 | `stance` | `"talk"` | Gesture sent when the conversation opens. With `"talk"` the NPC stops and keeps talking (feet, head, arms) until the conversation closes, when Parley sends `"stop"` and she returns to her routine. Any gesture or AI event name is accepted; `false` turns it off. See [Gestures and stance](#gestures-and-stance). |
 | `volume` | `1` | Volume of the voice files, `0` to `1` or more (16-bit WAV only). A node's `volume` overrides it. |
 | `mouth` | `"auto"` | Mouth movement for the voice files: `"auto"`, a list of dialogue types, or `false`. See [Voice files and mouth movement](#voice-files-and-mouth-movement). `false` here turns the mouth off for the whole pack. |
@@ -145,13 +146,13 @@ A node is one thing the NPC says, plus the answers the player can pick.
 
 | Field | What it does |
 |---|---|
-| `text` | What the NPC says, shown as the line in the dialogue window. May be empty, or a [language table](#languages). |
-| `voice` | A voice file, relative to the pack folder (`"voice/hello.wav"`), played when the node is shown. The NPC's mouth moves with it. With `voice`, `native_line` is ignored. May be a [language table](#languages) (picked by the voice language). |
+| `text` | What the NPC says, shown as the line in the dialogue window. May be empty, or a [language table](#languages). A list of texts shows them one after another as [pages](#pages-long-lines). |
+| `voice` | A voice file, relative to the pack folder (`"voice/hello.wav"`), played when the node is shown. The NPC's mouth moves with it. With `voice`, `native_line` is ignored. May be a [language table](#languages) (picked by the voice language). On a node with pages, a list gives one voice per page. |
 | `hub` | `true` marks the node where the [topics](#several-packs-on-one-npc-topics) of all packs appear. Without any `hub` node, the hub is the node the main pack's own `entry` rules (or `start`) open with. |
 | `volume` | Volume of this node's voice (overrides the pack's). |
 | `mouth` | Mouth movement for this node's voice (overrides the pack's, except that `false` on the pack always wins). `false` = voice without mouth movement. |
 | `native_line` | A dialogue type of the game (name or number, [Appendix A](#appendix-a-dialogue-types)): the NPC says one of her own recorded lines of that type, with the game's voice, subtitle and lip sync. See [Native lines](#native-lines). |
-| `gesture` | Gesture the NPC makes when the node is shown: `"wave"`, `"thank"`, `"angry"`, `"point"` or a game AI event. See [Gestures and stance](#gestures-and-stance). |
+| `gesture` | Gesture the NPC makes when the node is shown: `"wave"`, `"thank"`, `"angry"`, `"point"` or a game AI event. See [Gestures and stance](#gestures-and-stance). On a node with pages, a list gives one gesture per page. |
 | `do` | Actions run when the node is shown: one action or a list. See [Conditions, actions and per-save variables](#conditions-actions-and-per-save-variables). |
 | `variants` | Alternative versions of the node, picked at random. See [Variants](#variants-and-automatic-variables). |
 | `options` | The player's answers, in order. Options whose `if` fails are hidden; if none is left, Parley shows a single exit option with `exit_text`. |
@@ -192,6 +193,39 @@ that variant is picked.
 
 `"@back"` goes to the previous node on the path (to the hub if there is none) and `"@hub"` to the hub; both are
 "going back", so they only show the node again.
+
+## Pages (long lines)
+
+The dialogue window wraps the NPC's line, about 80 characters a line on a 16:9 screen (Chinese, Japanese and Korean
+characters count as two). Three lines (about 240 characters) sit in the text area at the bottom; up to five (about
+**350 characters**) still show, closer to the edge of the screen; a longer line is cut off, and the pack report
+warns about it. For a longer speech, give `text` as a list: Parley shows one page at a time, with a single option,
+"(Continue)" (`continue_text` changes it), and the node's real options appear only on the last page.
+
+```json
+"legend": {
+  "text": [
+    "They say the old mill was built on a riverbed that dried up in a single night.",
+    "The miller swore the water went underground, and that on quiet nights you can hear it under the stones.",
+    "Nobody believed him. Then the wells started to fill with river fish."
+  ],
+  "voice": ["voice/legend1.wav", "voice/legend2.wav", "voice/legend3.wav"],
+  "gesture": ["", "point", ""],
+  "options": [ { "text": "River fish? In a well?", "goto": "fish" }, { "text": "I should go.", "end": true } ]
+}
+```
+
+- `voice` and `gesture` may be lists too, one entry per page (`""` for none on that page). A single `voice` or
+  `gesture` belongs to the first page; the voice is not cut when the player moves on.
+- The node's `do` actions run once, when its first page is shown. A `native_line` is spoken on the first page only.
+- Going back to a node with pages (an option to it from further on the path, `"@back"`, `"@hub"`) shows its last
+  page, the one with the options. Esc on any page leaves the conversation.
+- With [languages](#languages), give each language its own list (`"text": {"en": [...], "pt-BR": [...]}`; they may
+  have different numbers of pages) or make each page a language table (`"text": [{"en": "...", "pt-BR": "..."}, ...]`).
+  A list in `voice` follows the same rules, picked by the voice language.
+- Variants can have their own pages. The continue option is not an answer: it sends `parley.page`, not
+  `parley.choice` (see [events](#for-bsx-scripts-events-and-the-api)).
+- Pages need Parley 0.7.0 or later; an older Parley shows a list as unreadable text.
 
 ## Several packs on one NPC: topics
 
@@ -253,8 +287,9 @@ are language codes.
 }
 ```
 
-- This works for `text` (node, variant, option, topic), `display_name`, `title`, `exit_text` and `prompt`, and for
-  `voice`, which follows the game's **voice** language instead of its text language.
+- This works for `text` (node, variant, option, topic), `display_name`, `title`, `exit_text`, `continue_text` and
+  `prompt`, and for `voice`, which follows the game's **voice** language instead of its text language. For
+  [pages](#pages-long-lines), a language table may hold a list, and a list may hold language tables.
 - Parley picks the code that matches the language exactly (case does not matter); then one with the same base
   language (`pt` for `pt-BR`, and the other way round); then `en`; then the first code in alphabetical order.
 - Codes: `en`, `pt-BR`, `pt-PT`, `es`, `es-419`, `fr`, `de`, `it`, `pl`, `ru`, `tr`, `ja`, `ko`, `zh-CN`, `zh-TW`,
@@ -431,6 +466,7 @@ Parley's API, so a quest or companion mod can use Parley as its dialogue system.
 |---|---|---|
 | `parley.started` | `{pack, npc, node}` | A conversation opened. `pack` is the main pack (`nil` for an NPC with only add-on packs), `node` the first node. |
 | `parley.node` | `{pack, main_pack, npc, node}` | A node was shown. `pack` is the node's own pack. |
+| `parley.page` | `{pack, main_pack, npc, node, page, pages}` | The player moved to the next [page](#pages-long-lines) of a node (`page` 2 or more of `pages`). The first page comes with `parley.node`. |
 | `parley.choice` | `{pack, main_pack, npc, node, option, text, goto}` | Every answer the player picks. `pack` and `node` are the pack and node the answer belongs to, `option` its number in the list (1, 2, ...), `text` its text and `goto` its `goto` field (`nil` if it has none). |
 | `parley.end` | `{pack, npc, reason}` | The conversation closed. `pack` is the main pack (`nil` with only add-on packs). `reason`: `"end"` (an option ended it), `"exit"` (the player pressed Esc), `"too_far"` (the player walked away), `"cutscene"` (a cutscene started or the world is loading), `"load"` (a save was loaded or the game went back to the title screen), `"api"` (a script closed it), `"error"` (a `goto` named a node that does not exist). |
 
@@ -448,7 +484,7 @@ end)
 
 | Call | Data | What it does |
 |---|---|---|
-| `parley.api.status` | none | Returns `{ok, version, open, npc, pack, node, node_pack}` (`open` is `false` and the rest `nil` with no conversation). |
+| `parley.api.status` | none | Returns `{ok, version, open, npc, pack, node, node_pack, page, pages}` (`open` is `false` and the rest `nil` with no conversation; `page` and `pages` are 1 for a node without pages). |
 | `parley.api.open` | `{npc, node}`, both optional | Opens a conversation with `npc` (internal name; default: the nearest NPC that has a pack) if she is within 10 m and no conversation is open. `node` (`"node"` of her main pack, or `"pack:node"`) replaces the `entry` rules. |
 | `parley.api.goto` | `{node}` | Shows `node` (`"node"` of the main pack, `"pack:node"`, `"@hub"` or `"@back"`) in the open conversation. |
 | `parley.api.close` | none | Closes the open conversation (reason `"api"`). |
@@ -540,7 +576,8 @@ change. It lists:
 - **warnings**: a field Parley does not know (usually a typo, with a suggestion), a `goto` or `entry` rule naming a
   node that does not exist, a node no option or rule leads to, a condition or action that cannot be read, an unknown
   gesture or dialogue type, a voice file that is missing or not a playable WAV, a text that is neither a string nor
-  a language table, a pack too big for the engine, an NPC claimed by two main packs;
+  a language table, a line too long for the window (split it into [pages](#pages-long-lines)), more voices or
+  gestures than pages, a pack too big for the engine, an NPC claimed by two main packs;
 - a summary: the NPCs, the nodes, the topics and which packs share each NPC.
 
 The same lines go to the BSX log (they start with `parley:`). `bin64\Parley\Parley.log`, written by `Parley.asi` when

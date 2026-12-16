@@ -269,21 +269,23 @@
   // ---------------------------------------------------------------------------------------------------------------
   // Voice files of a pack
   // ---------------------------------------------------------------------------------------------------------------
-  // Every voice file a pack names, like Parley.asi's VoiceValues: each "voice" key at any depth, a text or a language
-  // table of texts. [{value, path}] in file order; empty values are left out.
+  // Every voice file a pack names, like Parley.asi's VoiceValues: each "voice" key at any depth, a text, or every text
+  // inside its language table or list of pages (which may nest). [{value, path}] in file order; empty values are left
+  // out.
   function voicePaths(data, keysOf) {
     keysOf = keysOf || Object.keys;
     var out = [];
+    function values(x, path) {
+      if (typeof x === 'string') { if (x) out.push({ value: x, path: path }); }
+      else if (Array.isArray(x)) x.forEach(function (y, i) { values(y, path.concat([i])); });
+      else if (isObj(x)) keysOf(x).forEach(function (code) { values(x[code], path.concat([code])); });
+    }
     function walk(v, path) {
       if (Array.isArray(v)) { v.forEach(function (x, i) { walk(x, path.concat([i])); }); return; }
       if (!isObj(v)) return;
       keysOf(v).forEach(function (k) {
         var x = v[k];
-        if (k === 'voice') {
-          if (typeof x === 'string') { if (x) out.push({ value: x, path: path.concat([k]) }); }
-          else if (isObj(x)) keysOf(x).forEach(function (code) { if (typeof x[code] === 'string' && x[code]) out.push({ value: x[code], path: path.concat([k, code]) }); });
-          return;
-        }
+        if (k === 'voice') { values(x, path.concat([k])); return; }
         walk(x, path.concat([k]));
       });
     }
