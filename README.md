@@ -40,9 +40,9 @@ Tested with these versions:
 
 | Requirement | Version | Where |
 |---|---|---|
-| Crimson Desert | build **1.0.0.3850** (2.06.01); tested with the DLC installed | see *Game updates* below |
+| Crimson Desert | build **1.0.0.4084** (2.07.02), earlier 1.0.0.3850 (2.06.01); tested with the DLC installed | see *Game updates* below |
 | Ultimate ASI Loader | 10.0.2 (`winmm.dll` in `bin64`) | https://github.com/ThirteenAG/Ultimate-ASI-Loader/releases |
-| CDAL + BSX | CDAL 0.8.0 with BSX 0.4.0 (`CDAL-BSX-v0.8.0.zip`), in `bin64` | https://github.com/cdal-dev/CDAL/releases |
+| CDAL + BSX | CDAL 0.9.2 with BSX 0.7.2 (`CDAL-BSX-v0.9.2.zip`), in `bin64`; after a game update run `bin64\CDAL\Update CDAL.cmd` | https://github.com/cdal-dev/CDAL/releases |
 | Definitive Mod Manager (DMM) | 5.5.0 | Nexus Mods |
 
 BSX's default settings are enough (no changes to `BSX.Lua.dll.ini`, no script approval: the Parley engine runs in
@@ -99,8 +99,10 @@ A pack comes with two parts: its folder, which goes to `bin64\Parley\packs\`, an
 Some features call into the game itself (lip movement, native lines, gestures, the Talk option chosen with the mouse
 or a controller). Parley finds those places through **CDAL**, which BSX already needs: CDAL's own address database
 and Parley's site pack (`bin64\CDAL\packs\parley\`). After a game update they come back as soon as CDAL
-has the new version and Parley's site pack (a small data file, no new `Parley.asi`) is updated for it; gestures
-usually keep working even before that.
+has the new version and Parley's site pack (a small data file, no new `Parley.asi`) is updated for it. Lip movement,
+native lines and gestures usually keep working even before that: Parley finds the AI component through a function
+CDAL locates by its code. The Talk option chosen with the mouse or a controller waits for the site pack (the Talk
+keys work).
 Whatever cannot be placed is turned off and listed in `Parley.log`: the dialogue window, Parley's own prompt, the
 Talk keys and voice files always keep working.
 

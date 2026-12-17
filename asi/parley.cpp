@@ -580,6 +580,8 @@ const USHORT kButtonDowns = 0x0155;
 USHORT g_buttonsTaken[2] = {}, g_buttonsPassed[2] = {};
 std::atomic<int> g_heldByParley{0};   // presses Parley took whose release has not come yet
 const wchar_t* const kOldProcProp = L"ParleyOldWndProc";
+// Parley's own window says what it shows, for other mods: 0x100 | mode (0 nothing, 1 the dialogue, 2 Parley's prompt).
+const wchar_t* const kStateProp = L"ParleyState";
 
 // With no dialogue, no prompt, no pack NPC with the "Talk" item in range and no press of Parley's still held, the
 // window procedure hands every message straight to the game without reading any input: most of the time Parley
@@ -1444,6 +1446,7 @@ int OptionAt(LPARAM lp) {
 
 LRESULT CALLBACK WindowProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     switch (m) {
+        case WM_NCDESTROY: RemovePropW(h, kStateProp); break;
         case WM_PARLEY_KEY: HandleKey((UINT)wp); return 0;
         case WM_PARLEY_CURSOR: {
             RECT cli;
@@ -2057,6 +2060,8 @@ void Show(int mode) {
         ex = dialogue ? (ex & ~WS_EX_TRANSPARENT) : (ex | WS_EX_TRANSPARENT);
         SetWindowLongPtrW(g_window, GWL_EXSTYLE, ex);
     }
+    // For other mods (Classic Dialogue UI hides its prompts during the dialogue): 0x100 | mode on the window.
+    SetPropW(g_window, kStateProp, reinterpret_cast<HANDLE>(static_cast<INT_PTR>(0x100 | mode)));
     if (mode) SetWindowPos(g_window, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
     else ShowWindow(g_window, SW_HIDE);
     if (mode == 2 || before == 2) Log(L"prompt %ls", mode == 2 ? L"shown" : L"hidden");
@@ -2097,6 +2102,7 @@ DWORD WINAPI Worker(LPVOID) {
     g_window = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT, kWindowClass,
                                L"Parley", WS_POPUP, 0, 0, 1, 1, g_game, nullptr, g_module, nullptr);
     g_windowAtomic = g_window;
+    if (g_window) SetPropW(g_window, kStateProp, reinterpret_cast<HANDLE>(static_cast<INT_PTR>(0x100)));
 
     int formatsHeight = 0;
     DWORD lastWindowCheck = 0, lastQueueCheck = 0, lastMirror = 0;

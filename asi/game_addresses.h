@@ -6,6 +6,8 @@
 // - the rest from Parley's site pack, bin64\CDAL\packs\parley\ (made with CDAL's pack tool from asi\cdal_pack\pack.json).
 //   A function Parley calls must come back Verified (its code is the one Parley was made for) or, on a game build the
 //   pack has no file for yet, Scanned with the first bytes Parley expects.
+// On a build the pack does not cover, the AI component's vtable is the one whose slot 51 is EnqueueEvent (found by its
+// bytes, checked by its RTTI name), and RequestDialogue its slot 94.
 // Without CDAL or the pack, the addresses known for game build 1.0.0.3850 are used, on that build only.
 //
 // cdal.dll is called through GetProcAddress with the C ABI of CDAL 0.8's cdal.h, declared here; Parley contains no
@@ -160,6 +162,91 @@ inline Site Pick(const char* name, bool isFunction, bool referenceBuild) {
     return s.address ? s : BuiltIn(name, referenceBuild);
 }
 
+// ---- the AI component's vtable on a build the pack does not cover ----
+// Slot 51 of ClientAiActorComponent's vtable is EnqueueEvent and slot 94 RequestDialogue (0x19E0 bytes after it on
+// 3850 and 4084). The class has no RTTI in the game (its vtable is not preceded by a CompleteObjectLocator, so CDAL's
+// lookup by type gives 0). When the pack has no vtable but EnqueueEvent was found by its bytes, the vtable is the one in
+// the game image whose slot 51 points at it: every slot up to 94 must point into the image, and the candidate must be
+// the only one (a class with RTTI naming AiActorComponent wins over others). RequestDialogue is then its slot 94, taken
+// only if it starts like on the reference build: a jump (E9) into the protector's code, inside the image.
+constexpr int kSlotEnqueueEvent = 51, kSlotRequestDialogue = 94;
+
+inline uintptr_t ScanQwordRaw(uintptr_t from, size_t size, uint64_t value) {
+    __try {
+        const uint64_t* p = reinterpret_cast<const uint64_t*>(from);
+        for (size_t i = 0, n = size / 8; i < n; ++i)
+            if (p[i] == value) return from + i * 8;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+    return 0;
+}
+
+inline bool InImage(uintptr_t a) {
+    const uintptr_t base = (uintptr_t)GetModuleHandleW(nullptr);
+    const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS64*>(base + reinterpret_cast<const IMAGE_DOS_HEADER*>(base)->e_lfanew);
+    return a >= base && a < base + nt->OptionalHeader.SizeOfImage;
+}
+
+// Decorated RTTI name of a primary vtable (CompleteObjectLocator at vtable - 8, offset 0), "" if it has none.
+inline std::string RttiName(uintptr_t vtable) {
+    const uintptr_t image = (uintptr_t)GetModuleHandleW(nullptr);
+    uintptr_t col = 0;
+    uint32_t c[6] = {};
+    if (!safemem::Copy((const void*)(vtable - 8), &col, 8) || !InImage(col) || !safemem::Copy((const void*)col, c, sizeof c))
+        return "";
+    if (c[0] != 1 || c[1] != 0 || image + c[5] != col || !InImage(image + c[3])) return "";
+    char name[96] = {};
+    if (!safemem::Copy((const void*)(image + c[3] + 0x10), name, sizeof name - 1)) return "";
+    return name[0] == '.' ? std::string(name) : "";
+}
+
+inline bool SlotsInImage(uintptr_t vt, int slots) {
+    for (int i = 0; i < slots; ++i) {
+        uintptr_t f = 0;
+        if (!safemem::Copy((const void*)(vt + i * 8), &f, 8) || !InImage(f)) return false;
+    }
+    return true;
+}
+
+// The vtable (in the image, outside its code) whose `slot` points at `function` and whose first `slots` entries all
+// point into the image. `note` says what was found, for the log.
+inline uintptr_t VtableWithSlot(uintptr_t function, int slot, int slots, std::string& note) {
+    const uintptr_t image = (uintptr_t)GetModuleHandleW(nullptr);
+    uintptr_t best = 0, named = 0;
+    int found = 0;
+    std::string bestName;
+    uintptr_t addr = image;
+    MEMORY_BASIC_INFORMATION mbi;
+    while (VirtualQuery((const void*)addr, &mbi, sizeof mbi) && (uintptr_t)mbi.AllocationBase == image) {
+        const uintptr_t base = (uintptr_t)mbi.BaseAddress;
+        const DWORD kind = mbi.Protect & 0xFF;
+        const bool code = kind == PAGE_EXECUTE || kind == PAGE_EXECUTE_READ || kind == PAGE_EXECUTE_READWRITE ||
+                          kind == PAGE_EXECUTE_WRITECOPY;
+        if (mbi.State == MEM_COMMIT && safemem::Readable(mbi.Protect) && !code) {
+            uintptr_t at = base;
+            size_t left = mbi.RegionSize;
+            while (left >= 8) {
+                const uintptr_t hit = ScanQwordRaw(at, left, function);
+                if (!hit) break;
+                const uintptr_t vt = hit - slot * 8;
+                if (SlotsInImage(vt, slots)) {
+                    ++found;
+                    const std::string name = RttiName(vt);
+                    if (!named && name.find("AiActorComponent") != std::string::npos) named = vt, bestName = name;
+                    if (!best) best = vt;
+                }
+                left -= hit + 8 - at;
+                at = hit + 8;
+            }
+        }
+        addr = base + mbi.RegionSize;
+    }
+    if (named) { note = bestName; return named; }
+    if (found == 1) { note = "no RTTI, the only candidate"; return best; }
+    note = found ? std::to_string(found) + " candidates, none taken" : "no candidate";
+    return 0;
+}
+
 // Resolves every address. Returns the log lines. Call once, from Parley's worker thread, after the game window exists.
 inline std::wstring Resolve(const std::string& build) {
     std::wstring log;
@@ -172,6 +259,21 @@ inline std::wstring Resolve(const std::string& build) {
     }
     g_requestDialogue = Pick("AiActorComponent::RequestDialogue", true, reference);
     g_enqueueEvent = Pick("AiActorComponent::EnqueueEvent", true, reference);
+    if (!g_aiVtable.address && g_enqueueEvent.address) {
+        std::string cls;
+        g_aiVtable.address = VtableWithSlot(g_enqueueEvent.address, kSlotEnqueueEvent, kSlotRequestDialogue + 1, cls);
+        if (g_aiVtable.address) g_aiVtable.how = "the vtable whose slot 51 is EnqueueEvent";
+        log += L"AiActorComponent vtable by EnqueueEvent: " + std::wstring(cls.begin(), cls.end()) + L"\n";
+    }
+    if (!g_requestDialogue.address && g_aiVtable.address) {
+        uintptr_t f = 0;
+        uint8_t op = 0;
+        if (safemem::Copy((const void*)(g_aiVtable.address + kSlotRequestDialogue * 8), &f, 8) && InImage(f) &&
+            safemem::Copy((const void*)f, &op, 1) && op == 0xE9) {
+            g_requestDialogue.address = f;
+            g_requestDialogue.how = "vtable slot 94";
+        }
+    }
     g_eventConstruct = Pick("AiEvent::Construct", true, reference);
     g_eventTail = Pick("AiEvent::Tail", true, reference);
     g_sendqPush = Pick("SendQueue::Push", true, reference);

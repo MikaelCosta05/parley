@@ -14,6 +14,15 @@ For pack authors (all additions; packs made for 0.6 keep working):
 - Pack editor: **Split into pages** on any line, a block per page with its own text, voice and gesture, a pages badge
   on the graph cards, and the preview plays the pages like the game.
 
+For players:
+
+- Tested on game **2.07.02 (build 1.0.0.4084)** with **CDAL 0.9.2 / BSX 0.7.2**. On game builds Parley's site pack
+  does not cover yet, lip movement, native lines and gestures now keep working: Parley finds the AI component by the
+  EnqueueEvent function CDAL locates (the class has no RTTI in the game) and takes RequestDialogue from it. The Talk
+  option chosen with the mouse or a controller in the Ctrl menu still waits for the site pack.
+- Works with **Classic Dialogue UI**: Parley's window says when its dialogue is open (window property
+  `ParleyState`, see `docs/PROTOCOL.md`), so mods that draw over the game can step aside.
+
 ## 0.6.0
 
 For pack authors (all additions; packs made for 0.5 keep working):

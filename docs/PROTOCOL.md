@@ -61,6 +61,13 @@ neutral state; an idle controller passes through untouched, so the game keeps it
 they were. Buttons pressed during the dialogue stay hidden from the game until released. In test mode the state of controller 0 comes from
 `data\test_pad.txt` (`<buttons hex> <left stick y>`).
 
+## For other mods: is the dialogue open?
+
+Parley's window (class `ParleyDialogueWindow`, owned by the game window) carries the window property `ParleyState`
+= `0x100 | mode`: mode 0 = nothing shown, 1 = the dialogue, 2 = Parley's own prompt. A mod that draws over the game
+(Classic Dialogue UI hides its interaction prompts during the dialogue) can read it with `GetPropW`; Parley 0.6 and
+older have no property, and their window is visible only while it shows something.
+
 ## Talk option
 
 The data mod "Parley - Base" adds interaction **1950001** (a clone of CheekKiss 1000370 named with the game's own
