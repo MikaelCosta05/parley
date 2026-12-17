@@ -1,0 +1,32 @@
+{
+  "build": "1.0.0.4084",
+  "pe_timestamp": "0x6B22B315",
+  "size_of_image": "0x13A49000",
+  "source": "cdal pack sign",
+  "values": {
+    "2": {
+      "value": "0xA9E3D0",
+      "status": "verified"
+    },
+    "3": {
+      "value": "0xA9C9F0",
+      "status": "verified"
+    },
+    "4": {
+      "value": "0x1A17720",
+      "status": "verified"
+    },
+    "5": {
+      "value": "0x2380D80",
+      "status": "verified"
+    },
+    "6": {
+      "value": "0x17176D0",
+      "status": "verified"
+    },
+    "7": {
+      "value": "0x5BA4668",
+      "status": "verified"
+    }
+  }
+}

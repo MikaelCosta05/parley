@@ -16,10 +16,11 @@ For pack authors (all additions; packs made for 0.6 keep working):
 
 For players:
 
-- Tested on game **2.07.02 (build 1.0.0.4084)** with **CDAL 0.9.2 / BSX 0.7.2**. On game builds Parley's site pack
-  does not cover yet, lip movement, native lines and gestures now keep working: Parley finds the AI component by the
-  EnqueueEvent function CDAL locates (the class has no RTTI in the game) and takes RequestDialogue from it. The Talk
-  option chosen with the mouse or a controller in the Ctrl menu still waits for the site pack.
+- Tested on game **2.07.02 (build 1.0.0.4084)** with **CDAL 0.9.2 / BSX 0.7.2**. Parley's site pack now has 1.0.0.4084
+  as its reference build, so everything works there, the Talk option chosen with the mouse or a controller included.
+- On game builds the site pack does not cover yet, lip movement, native lines and gestures keep working: Parley finds
+  the AI component by the EnqueueEvent function CDAL locates (the class has no RTTI in the game) and takes
+  RequestDialogue from it. The Talk option chosen with the mouse or a controller waits for the site pack.
 - Works with **Classic Dialogue UI**: Parley's window says when its dialogue is open (window property
   `ParleyState`, see `docs/PROTOCOL.md`), so mods that draw over the game can step aside.
 

@@ -24,6 +24,10 @@
     "6": {
       "name": "SendQueue::Push",
       "kind": "function"
+    },
+    "7": {
+      "name": "AiActorComponent::vtable",
+      "kind": "data"
     }
   }
 }

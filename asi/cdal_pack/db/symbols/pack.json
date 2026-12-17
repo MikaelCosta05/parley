@@ -5,13 +5,8 @@
       "id": 1,
       "name": "AiActorComponent::vftable",
       "kind": "vtable",
-      "signatures": [
-        {
-          "pattern": "rtti .?AVClientAiActorComponent@pa@@",
-          "ops": [],
-          "source": "cdal pack sign, 1.0.0.3850"
-        }
-      ]
+      "retired": true,
+      "signatures": []
     },
     {
       "id": 2,
@@ -19,11 +14,12 @@
       "kind": "function",
       "signatures": [
         {
-          "pattern": "rtti .?AVClientAiActorComponent@pa@@",
+          "pattern": "48 8D 05 ?? ?? ?? ?? 48 89 01 48 8B B9 88 08 00 00",
           "ops": [
+            "rip 3 7",
             "ptr 0x2f0"
           ],
-          "source": "cdal pack sign, 1.0.0.3850"
+          "source": "cdal pack sign, 1.0.0.4084"
         }
       ]
     },
@@ -35,7 +31,7 @@
         {
           "pattern": "48 89 5C 24 ?? 48 89 6C 24 ?? 48 89 74 24 ?? 48 89 7C 24 ?? 41 56 48 81 EC ?? ?? ?? ?? 49 8B F9",
           "ops": [],
-          "source": "cdal pack sign, 1.0.0.3850"
+          "source": "cdal pack sign, 1.0.0.4084"
         }
       ]
     },
@@ -47,7 +43,7 @@
         {
           "pattern": "40 53 48 83 EC ?? C7 01 FF FF 00 00",
           "ops": [],
-          "source": "cdal pack sign, 1.0.0.3850"
+          "source": "cdal pack sign, 1.0.0.4084"
         }
       ]
     },
@@ -59,7 +55,7 @@
         {
           "pattern": "40 53 48 83 EC ?? 8B D9 B9 9C 00 00 00",
           "ops": [],
-          "source": "cdal pack sign, 1.0.0.3850"
+          "source": "cdal pack sign, 1.0.0.4084"
         }
       ]
     },
@@ -73,7 +69,21 @@
           "ops": [
             "rip 1 5"
           ],
-          "source": "cdal pack sign, 1.0.0.3850"
+          "source": "cdal pack sign, 1.0.0.4084"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "name": "AiActorComponent::vtable",
+      "kind": "data",
+      "signatures": [
+        {
+          "pattern": "48 8D 05 ?? ?? ?? ?? 48 89 01 48 8B B9 88 08 00 00",
+          "ops": [
+            "rip 3 7"
+          ],
+          "source": "cdal pack sign, 1.0.0.4084"
         }
       ]
     }

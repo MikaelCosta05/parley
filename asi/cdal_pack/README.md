@@ -3,7 +3,10 @@
 The game functions Parley.asi calls (see `asi/game_addresses.h`), listed in `pack.json` and signed with the pack tool
 of the [CDAL SDK](https://github.com/cdal-dev/CDAL/releases) (guide: CDAL's `docs/guides/PACKS.md`).
 
-- `pack.json`: the sites, with their addresses on the reference build (1.0.0.3850).
+- `pack.json`: the sites, with their addresses on the reference build (1.0.0.4084 since Parley 0.7.0; the 1.0.0.3850
+  version is `pack-1.0.0.3850.json`). ClientAiActorComponent has no RTTI on 4084, so its vtable is a `data` site
+  (`AiActorComponent::vtable`, found through the instruction that loads it) and RequestDialogue is its slot 94; the old
+  RTTI site `AiActorComponent::vftable` is gone (an id never changes meaning).
 - `db/`: the signatures and the addresses for each game build the tool has seen. Keep it in git.
 - `dist/parley/`: what players get, in `bin64\CDAL\packs\parley\` (`tools/package_release.py` adds it to the main
   archive).

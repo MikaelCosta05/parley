@@ -1,18 +1,12 @@
 {
-  "reference": "1.0.0.3850",
+  "reference": "1.0.0.4084",
   "sites": {
     "2": {
       "function_offset": 0,
-      "size": 185,
-      "masked_sha256": "ae92e220f3a7023b001b66cab67cc52272d61fa95e3c1673246eb679e84ca015",
+      "size": 194,
+      "masked_sha256": "72657c74333d43bc66fbbb73d8cd9852caf7330411631d0c8150318e520448bf",
       "parts": 1,
       "check": "slot"
-    },
-    "3": {
-      "function_offset": 0,
-      "size": 363,
-      "masked_sha256": "109b94807fd0dddbc574858a978f75596c5400bfdc9ee3bda72bb113a42ec30d",
-      "parts": 1
     },
     "4": {
       "function_offset": 0,

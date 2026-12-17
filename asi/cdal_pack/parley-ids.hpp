@@ -10,8 +10,10 @@ namespace AiActorComponent {
     inline constexpr std::uint32_t EnqueueEvent = 3;
     // function
     inline constexpr std::uint32_t RequestDialogue = 2;
-    // vtable
+    // vtable [retired]:
     inline constexpr std::uint32_t vftable = 1;
+    // data
+    inline constexpr std::uint32_t vtable = 7;
 }  // namespace AiActorComponent
 namespace AiEvent {
     // function

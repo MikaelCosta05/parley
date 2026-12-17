@@ -3,7 +3,8 @@
 // With CDAL installed (bin64\cdal.dll, which BSX needs anyway), the addresses come from it, so a game update only needs
 // CDAL's data and Parley's site pack updated, not a new Parley.asi:
 // - ClientRequest::Framework from CDAL's own database (id 336);
-// - the rest from Parley's site pack, bin64\CDAL\packs\parley\ (made with CDAL's pack tool from asi\cdal_pack\pack.json).
+// - the rest from Parley's site pack, bin64\CDAL\packs\parley\ (made with CDAL's pack tool from asi\cdal_pack\pack.json;
+//   its reference build is 1.0.0.4084 since Parley 0.7.0, 1.0.0.3850 before).
 //   A function Parley calls must come back Verified (its code is the one Parley was made for) or, on a game build the
 //   pack has no file for yet, Scanned with the first bytes Parley expects.
 // On a build the pack does not cover, the AI component's vtable is the one whose slot 51 is EnqueueEvent (found by its
@@ -253,6 +254,9 @@ inline std::wstring Resolve(const std::string& build) {
     const bool reference = build == kReferenceBuild;
     OpenCdal(log);
     g_aiVtable = Pick("AiActorComponent::vftable", false, reference);
+    // Site packs from 1.0.0.4084 on: the class has no RTTI there, so the vtable is a data site found by the code that
+    // loads it (a new name: the old site was an RTTI vtable).
+    if (!g_aiVtable.address) g_aiVtable = FromPack("AiActorComponent::vtable", false);
     if (!g_aiVtable.address && g_cdal.dll && g_cdal.vtableByType) {
         g_aiVtable.address = g_cdal.vtableByType(kAiComponentType);
         if (g_aiVtable.address) g_aiVtable.how = "RTTI";
